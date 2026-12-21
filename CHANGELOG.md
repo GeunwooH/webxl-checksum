@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.1 (2026-12-22)
+
+- `--labels en`: 시트 이름(`Data`, `Checksum`), 도구가 붙이는 열 이름, 검산 항목을 영어로 씁니다. 기본값은 지금처럼 한국어(`--labels ko`)이고, 원본 표의 열 이름과 값, 페이지 메모, JSON 요약은 바뀌지 않습니다. 엑셀 SUM 수식은 실제 데이터 시트 이름을 가리킵니다. ([#5](https://github.com/GeunwooH/webxl-checksum/pull/5), [@Eljees](https://github.com/Eljees))
+- `--labels en` writes English sheet names, added columns and checksum labels; Korean stays the default. (#5, @Eljees)
+
 ## v0.1.0 (2026-12-22)
 
 첫 릴리스. / First release.
