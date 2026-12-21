@@ -36,6 +36,20 @@ def test_table_page_headers_numbers_duplicates_and_failures(tmp_path, capsys):
     assert find(check, "읽은 행 = 중복 + 합계 행 + 데이터 시트 행")[1:3] == ["6 = 1 + 0 + 5", "OK"]
 
 
+def test_english_workbook_labels(tmp_path):
+    out = tmp_path / "out.xlsx"
+    assert webxl.main([str(out), str(DATA / "stats-table.html"), "--labels", "en"]) == 1
+    data = sheet_rows(out, "Data")
+    assert data[0] == ["시도", "인구(명) / 2023", "인구(명) / 2024", "면적(km²)",
+                       "Source page", "Source row", "Check"]
+    assert data[5][2] == "약 67만" and "not a number" in data[5][-1]
+    check = sheet_rows(out, "Checksum")
+    assert check[0][:3] == ["Page", "Result", "Rows read"]
+    assert find(check, "Rows read = duplicates + total rows + data rows")[1:3] == ["6 = 1 + 0 + 5", "OK"]
+    assert find(check, "Rows with non-numeric values")[1:3] == [1, "Check"]
+    assert find(check, "인구(명) / 2023")[5] == "=SUM(Data!B2:B6)"
+
+
 def test_total_row_on_the_page_is_checked_against_the_rows(tmp_path, capsys):
     page = tmp_path / "t.html"
     page.write_text("<table><tr><th>지역</th><th>인구</th><th>구</th></tr>"
