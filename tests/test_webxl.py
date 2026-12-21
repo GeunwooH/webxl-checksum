@@ -33,7 +33,29 @@ def test_table_page_headers_numbers_duplicates_and_failures(tmp_path, capsys):
     assert find(check, "인구(명) / 2023")[1:5] == [9386034 + 3293362 * 2 + 2374960 + 386525 + 675252, 3293362,
                                                   9386034 + 3293362 + 2374960 + 386525 + 675252, "OK"]
     assert find(check, "숫자로 못 읽은 행")[1:3] == [1, "확인 필요"]
-    assert find(check, "읽은 행 = 중복 + 데이터 시트 행")[1:3] == ["6 = 1 + 5", "OK"]
+    assert find(check, "읽은 행 = 중복 + 합계 행 + 데이터 시트 행")[1:3] == ["6 = 1 + 0 + 5", "OK"]
+
+
+def test_total_row_on_the_page_is_checked_against_the_rows(tmp_path, capsys):
+    page = tmp_path / "t.html"
+    page.write_text("<table><tr><th>지역</th><th>인구</th><th>구</th></tr>"
+                    "<tr><td>가</td><td>100</td><td>3</td></tr><tr><td>나</td><td>250</td><td>(2)</td></tr>"
+                    "<tr><td>계</td><td>360</td><td>5</td></tr></table>", encoding="utf-8")
+    out = tmp_path / "o.xlsx"
+    assert webxl.main([str(out), str(page)]) == 1
+    summary = json.loads(capsys.readouterr().out)
+    assert (summary["rows"], summary["total_rows"], summary["parse_failures"]) == (2, 1, 1)
+    assert [r[0] for r in sheet_rows(out, "데이터")[1:]] == ["가", "나"]
+    check = sheet_rows(out, "검산")
+    pop = next(r for r in check if r[2] == "인구" and r[1] == 4)
+    assert pop[3:7] == [360, 350, 10, "확인 필요"]
+    assert "괄호 숫자" in str(sheet_rows(out, "데이터")[2][-1])
+
+    rules = tmp_path / "rules.json"
+    rules.write_text('{"paren_negative": true}', encoding="utf-8")
+    assert webxl.main([str(out), str(page), "--rules", str(rules)]) == 1
+    assert json.loads(capsys.readouterr().out)["parse_failures"] == 0
+    assert sheet_rows(out, "데이터")[2][2] == -2
 
 
 def test_list_pages_follow_next_link_and_dedupe_on_column(tmp_path, capsys):
@@ -152,11 +174,16 @@ def test_user_agent_names_the_tool():
     assert webxl.UA.startswith("webxl-checksum/") and webxl.HOMEPAGE in webxl.UA
 
 
-@pytest.mark.parametrize("text, value", [("1,234", 1234), ("(5,000)", -5000), ("△1,200", -1200), ("▲3", 3),
-                                         ("12.5%", 12.5), ("25 863 502", 25863502), ("1\u00a0234", 1234), ("2020 12", None), ("7,500원", 7500), ("−0.5", -0.5), ("약 67만", None),
+@pytest.mark.parametrize("text, value", [("1,234", 1234), ("(5,000)", None), ("△1,200", -1200), ("▲3", 3),
+                                         ("12.5%", 12.5), ("25 863 502", 25863502), ("1\u00a0234", 1234),
+                                         ("2020 12", None), ("7,500원", 7500), ("−0.5", -0.5), ("약 67만", None),
                                          ("2024년", None), ("", None), ("A-1", None)])
 def test_to_number(text, value):
     assert webxl.to_number(text) == value
+
+
+def test_parenthesised_number_is_negative_only_when_asked():
+    assert webxl.to_number("(5,000)", paren_negative=True) == -5000
 
 
 def test_pages_rule_expands_page_numbers():
