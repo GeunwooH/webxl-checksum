@@ -40,6 +40,10 @@ CI 러너가 아닌 개인 노트북(Windows 11, 파이썬 없이 exe만 사용)
 - 저장한 위키백과 페이지(`tests/regression/pages/kowiki-admin-divisions.html`)를 `collect-here.bat`에 넘기자 같은 폴더에 `수집결과.xlsx`가 생겼습니다.
 - `webxl\webxl.exe`로 위키백과 "대한민국의 행정 구역" 주소를 직접 수집했습니다. robots.txt 확인 뒤 17행을 읽어 데이터 16행, 합계 행 1개로 나왔고, macOS 명령줄 결과와 같은 요약(`rows 16`, `total_rows 1`, `parse_failures 7`)이 나왔습니다.
 
+## v0.1.1 (2026-12-22)
+
+같은 노트북에서 `webxl-0.1.1-windows-x64.zip`을 `curl.exe`로 새로 받았습니다. `Get-FileHash` 값 `91baf0d2…fcde31`이 `.sha256` 안 값과 같았고, `webxl.exe --version`은 `webxl 0.1.1`이었습니다. `tests/data/stats-table.html`을 옵션 없이 넘기면 시트가 `데이터`, `검산`이고, `--labels en`을 붙이면 `Data`, `Checksum`입니다. 두 경우 모두 `약 67만`이 확인 필요로 남아 종료 코드 1입니다.
+
 ---
 
 **English.** Unzip `webxl-<version>-windows-x64.zip`, double-click `collect-here.bat` and paste a public page URL, or drop a saved `.html` on it; `수집결과.xlsx` appears next to it. The exe is unsigned, so SmartScreen may warn: compare `Get-FileHash` with the release's `.sha256` first, then **More info → Run anyway**. Built by GitHub Actions from this repository; the same job checks the exe against the Linux CLI on 8 saved pages, cell by cell.
