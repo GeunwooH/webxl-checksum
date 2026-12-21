@@ -42,7 +42,7 @@
 파이썬으로 쓰려면 3.10 이상이 필요합니다. 아직 PyPI에는 올리지 않았고 GitHub 태그에서 바로 설치합니다.
 
 ```bash
-pip install "git+https://github.com/GeunwooH/webxl-checksum@v0.1.0"
+pip install "git+https://github.com/GeunwooH/webxl-checksum@v0.1.1"
 webxl 결과.xlsx "https://ko.wikipedia.org/wiki/대한민국의_행정_구역"
 ```
 
@@ -114,6 +114,8 @@ python webxl.py 결과.xlsx tests/data/stats-table.html --labels en    # 저장�
 
 `tests/regression/pages/`는 한국어 위키백과 문서 두 개(대한민국의 인구, 대한민국의 행정 구역)의 `table.wikitable` 부분만 2026-12-22에 저장한 것입니다. 위키백과 기여자들의 글이며 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)을 따릅니다. 파일 머리의 주석에 원본 주소가 있습니다. 이 파일들은 MIT 라이선스 대상이 아닙니다.
 
+감사: [@Eljees](https://github.com/Eljees) (시트 이름과 라벨 영어 옵션 `--labels en`, [#5](https://github.com/GeunwooH/webxl-checksum/pull/5))
+
 ## 라이선스
 
 MIT (`tests/regression/pages/`는 위 CC BY-SA 4.0)
@@ -127,7 +129,7 @@ MIT (`tests/regression/pages/`는 위 CC BY-SA 4.0)
 **Polite by design, not configurable:** it reads `robots.txt` for every host and refuses any URL disallowed for `webxl-checksum` (the page is listed on the checksum sheet with the reason, never fetched); a robots.txt that errors (5xx) or cannot be reached means the host is skipped. At least 1 second between requests to a host (or the robots.txt `Crawl-delay`), at most 200 pages per run, a User-Agent naming the tool and this repository, no cookies, no login, no retry on 401/403/429. It never bypasses captchas or paywalls. You are still responsible for each site's terms and licence.
 
 ```bash
-pip install "git+https://github.com/GeunwooH/webxl-checksum@v0.1.0"
+pip install "git+https://github.com/GeunwooH/webxl-checksum@v0.1.1"
 webxl out.xlsx https://en.wikipedia.org/wiki/List_of_countries_by_population_(United_Nations)
 webxl out.xlsx saved-page.html --table 2        # pick a table by number or CSS selector
 webxl out.xlsx --rules rules.json               # pages={page}, a "next" link, list items + fields
@@ -142,5 +144,7 @@ Windows without Python: download `webxl-<version>-windows-x64.zip` from [Release
 **No browser demo:** fetching other sites from a browser page is blocked by CORS, so unlike pdf2xlsx and xlmerge there is no Pyodide demo. Tables drawn by JavaScript are not in the HTML; save the page from your browser and pass the `.html` file.
 
 Tests run offline: `pytest -q` uses saved pages and a fake HTTP layer; `tests/regression/check.py` compares 8 saved-page cases cell by cell with the previous release. The saved Korean Wikipedia tables in `tests/regression/pages/` are CC BY-SA 4.0 (source URL in each file), not MIT.
+
+Thanks: [@Eljees](https://github.com/Eljees) (English sheet names and labels with `--labels en`, [#5](https://github.com/GeunwooH/webxl-checksum/pull/5))
 
 Licence: MIT.
