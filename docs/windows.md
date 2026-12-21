@@ -32,6 +32,14 @@ Get-FileHash .\webxl-<버전>-windows-x64.zip -Algorithm SHA256
 
 exe는 GitHub Actions(windows-latest)가 이 저장소의 코드로 직접 만들었습니다. 같은 작업에서 저장한 페이지 8가지를 exe로 돌려 Linux 명령줄 결과와 셀 하나까지 같은지 확인하고, 저장한 위키백과 페이지를 `.bat`에 넘겨 `수집결과.xlsx`의 시트가 `데이터`, `검산`인지 확인합니다(`.github/workflows/windows-exe.yml`).
 
+## 깨끗한 Windows PC에서 확인한 결과 (v0.1.0, 2026-12-22)
+
+CI 러너가 아닌 개인 노트북(Windows 11, 파이썬 없이 exe만 사용)에서 한 번 더 확인했습니다.
+
+- 릴리스 페이지에서 `webxl-0.1.0-windows-x64.zip`과 `.sha256`을 `curl.exe`로 새로 내려받았습니다. `Get-FileHash` 값 `ddee6da5…d498bb`가 `.sha256` 안 값과 같았습니다.
+- 저장한 위키백과 페이지(`tests/regression/pages/kowiki-admin-divisions.html`)를 `collect-here.bat`에 넘기자 같은 폴더에 `수집결과.xlsx`가 생겼습니다.
+- `webxl\webxl.exe`로 위키백과 "대한민국의 행정 구역" 주소를 직접 수집했습니다. robots.txt 확인 뒤 17행을 읽어 데이터 16행, 합계 행 1개로 나왔고, macOS 명령줄 결과와 같은 요약(`rows 16`, `total_rows 1`, `parse_failures 7`)이 나왔습니다.
+
 ---
 
 **English.** Unzip `webxl-<version>-windows-x64.zip`, double-click `collect-here.bat` and paste a public page URL, or drop a saved `.html` on it; `수집결과.xlsx` appears next to it. The exe is unsigned, so SmartScreen may warn: compare `Get-FileHash` with the release's `.sha256` first, then **More info → Run anyway**. Built by GitHub Actions from this repository; the same job checks the exe against the Linux CLI on 8 saved pages, cell by cell.
