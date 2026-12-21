@@ -163,6 +163,19 @@ def test_header_only_rows_inside_the_body_are_left_out_and_noted(tmp_path, capsy
     assert "머리글 칸" in str(sheet_rows(out, "검산")[1][-1])
 
 
+def test_korean_output_on_a_cp1252_console_keeps_exit_code(tmp_path):
+    import os
+    import subprocess
+    import sys
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    page = tmp_path / "표.html"
+    page.write_text("<table><tr><th>지역</th><th>인구</th></tr><tr><td>가</td><td>1</td></tr>"
+                    "<tr><td>나</td><td>2</td></tr></table>", encoding="utf-8")
+    r = subprocess.run([sys.executable, str(Path(webxl.__file__)), str(tmp_path / "o.xlsx"), str(page)],
+                       capture_output=True, env=env)
+    assert r.returncode == 0, r.stderr.decode("cp1252", "replace")
+
+
 def test_korean_url_is_percent_encoded_before_the_request():
     url = webxl.to_ascii_url("https://ko.wikipedia.org/wiki/대한민국의_인구?q=서울&a=1")
     assert url == ("https://ko.wikipedia.org/wiki/%EB%8C%80%ED%95%9C%EB%AF%BC%EA%B5%AD%EC%9D%98_%EC%9D%B8%EA%B5%AC"

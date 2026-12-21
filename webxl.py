@@ -14,6 +14,7 @@ Exit codes: 0 = all pages read and every check OK, 1 = workbook written but the 
 something to check (refused or failed pages, values that did not parse), 2 = nothing could be written.
 """
 import argparse
+import io
 import json
 import re
 import sys
@@ -548,6 +549,9 @@ def main(argv=None):
     ap.add_argument("--table", help="몇 번째 표인지(1부터) 또는 CSS 선택자. 생략하면 칸이 가장 많은 표")
     ap.add_argument("--delay", type=float, help=f"같은 사이트 요청 간격(초, 최소 {MIN_DELAY:g})")
     ap.add_argument("--version", action="version", version=f"webxl {__version__}")
+    for stream in (sys.stdout, sys.stderr):  # a cp1252 Windows console must not turn a page name into a crash
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
     a = ap.parse_args(argv)
     try:
         if not a.out.lower().endswith(".xlsx"):
