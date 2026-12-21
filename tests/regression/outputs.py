@@ -11,6 +11,7 @@ Cells holding the source path are compared by file name only, since the folders 
 """
 import argparse
 import json
+import re
 import runpy
 import subprocess
 import sys
@@ -33,6 +34,9 @@ def normalized(path):
     for k, v in values.items():
         if isinstance(v, str) and (str(ROOT) in v or v.endswith(".html")):
             v = Path(v.replace("\\", "/")).name
+        elif isinstance(v, str) and "webxl-checksum/" in v:
+            # The fetching-rules cell carries the User-Agent, whose version changes with every release.
+            v = re.sub(r"webxl-checksum/[0-9][^ ]*", "webxl-checksum/<version>", v)
         norm[k] = v
     return sheets, norm, merges
 
