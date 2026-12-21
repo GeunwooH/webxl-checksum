@@ -2,7 +2,7 @@
 """webxl-checksum: 공개 웹 페이지의 HTML 표나 목록을 모아 검산 시트가 붙은 엑셀 한 파일로 만든다.
 
 usage:
-  webxl OUT.xlsx URL_OR_HTML [URL_OR_HTML ...] [--table N|CSS] [--rules rules.json]
+  webxl OUT.xlsx URL_OR_HTML [URL_OR_HTML ...] [--table N|CSS] [--rules rules.json] [--labels ko|en]
   webxl OUT.xlsx --rules rules.json            (페이지 목록·다음 쪽 규칙을 규칙 파일에 적은 경우)
 
 Fetching rules (never relaxed by any option):
@@ -405,7 +405,14 @@ def collect(sources, rules, table_opt=None, fetcher=None, log=log_err):
     return names or [], pages
 
 
-def build(names, pages, rules):
+def build(names, pages, rules, labels="ko"):
+    def label(ko, en):
+        return en if labels == "en" else ko
+
+    def result(status):
+        # Translate workbook cells only; keep the original status in the JSON summary.
+        return label(CHECK, "Check") if status == CHECK else status
+
     numbers = numeric_columns(names, [r for p in pages for r in p["rows"]], rules.get("numbers")) if names else []
     num_idx = [names.index(c) for c in numbers]
     dedupe_cols = rules.get("dedupe_on")
@@ -433,9 +440,12 @@ def build(names, pages, rules):
                     continue
                 n = to_number(row[i], paren)
                 if n is None:
-                    why.append(f"{c}: 괄호 숫자라 음수인지 따로 센 값인지 모름({row[i]!r})"
-                               if row[i].strip().startswith("(") and to_number(row[i], True) is not None
-                               else f"{c}: 숫자가 아님({row[i]!r})")
+                    if row[i].strip().startswith("(") and to_number(row[i], True) is not None:
+                        reason = label("괄호 숫자라 음수인지 따로 센 값인지 모름({!r})",
+                                       "parentheses may indicate a negative number or a separate count ({!r})")
+                    else:
+                        reason = label("숫자가 아님({!r})", "not a number ({!r})")
+                    why.append(f"{c}: {reason.format(row[i])}")
                     failures.append((p["page"], line, c, row[i]))
                 else:
                     values[i] = n
@@ -456,8 +466,8 @@ def build(names, pages, rules):
 
     wb = Workbook()
     ws = wb.worksheets[0]
-    ws.title = "데이터"
-    ws.append(names + ["원본 페이지", "원본 행", "확인 필요"])
+    ws.title = label("데이터", "Data")
+    ws.append(names + label(["원본 페이지", "원본 행", CHECK], ["Source page", "Source row", "Check"]))
     for values, page, line, why in data:
         ws.append(values + [page, line, why or None])
         if why:
@@ -467,32 +477,38 @@ def build(names, pages, rules):
     if ws.max_row > 1:
         ws.auto_filter.ref = ws.dimensions
 
-    ck = wb.create_sheet("검산")
-    ck.append(["페이지", "결과", "읽은 행", "중복으로 뺀 행", "데이터 시트 행", "숫자로 못 읽은 행", "메모"])
+    ck = wb.create_sheet(label("검산", "Checksum"))
+    failed_rows = label("숫자로 못 읽은 행", "Rows with non-numeric values")
+    ck.append(label(["페이지", "결과", "읽은 행", "중복으로 뺀 행", "데이터 시트 행", failed_rows, "메모"],
+                    ["Page", "Result", "Rows read", "Duplicates removed", "Data rows", failed_rows, "Note"]))
     for p in pages:
-        ck.append([p["page"], p["status"], len(p["rows"]), p.get("dups", 0), p.get("kept", 0), p.get("fails", 0),
-                   p["note"] or None])
+        ck.append([p["page"], result(p["status"]), len(p["rows"]), p.get("dups", 0), p.get("kept", 0),
+                   p.get("fails", 0), p["note"] or None])
     read = sum(len(p["rows"]) for p in pages)
     dups = sum(p.get("dups", 0) for p in pages)
     fails = sum(p.get("fails", 0) for p in pages)
     ntot = len(totals)
-    ck.append(["합계", None, read, dups, len(data), fails, None])
+    ck.append([label("합계", "Total"), None, read, dups, len(data), fails, None])
     ck.append([])
-    ck.append(["숫자 열", "읽은 값 합계", "중복으로 뺀 값 합계", "데이터 시트 합계", "읽은 값 - 중복 = 데이터", "엑셀 SUM 수식"])
+    ck.append(label(["숫자 열", "읽은 값 합계", "중복으로 뺀 값 합계", "데이터 시트 합계", "읽은 값 - 중복 = 데이터", "엑셀 SUM 수식"],
+                    ["Numeric column", "Sum of values read", "Sum of duplicates", "Data sheet sum",
+                     "Read - duplicates = data", "Excel SUM formula"]))
     data_sum_ok = True
     for c, i in zip(numbers, num_idx):
         total = sum(v[0][i] for v in data if isinstance(v[0][i], (int, float)))
         ok = abs(raw_sum[c] - dup_sum[c] - total) < 1e-6
         data_sum_ok &= ok
         col = get_column_letter(i + 1)
-        ck.append([c, _round(raw_sum[c]), _round(dup_sum[c]), _round(total), OK if ok else CHECK,
-                   f"=SUM(데이터!{col}2:{col}{max(2, len(data) + 1)})"])
+        ck.append([c, _round(raw_sum[c]), _round(dup_sum[c]), _round(total), OK if ok else result(CHECK),
+                   f"=SUM({ws.title}!{col}2:{col}{max(2, len(data) + 1)})"])
     if not numbers:
-        ck.append(["(숫자 열 없음)"])
+        ck.append([label("(숫자 열 없음)", "(No numeric columns)")])
     totals_ok = True
     if totals:
         ck.append([])
-        ck.append(["페이지의 합계 행", "원본 행", "열", "페이지에 적힌 합계", "그 페이지 행을 더한 값", "차이", "결과"])
+        ck.append(label(["페이지의 합계 행", "원본 행", "열", "페이지에 적힌 합계", "그 페이지 행을 더한 값", "차이", "결과"],
+                        ["Page with total", "Source row", "Column", "Stated total", "Sum of page rows",
+                         "Difference", "Result"]))
         for page, line, stated in totals:
             for c, i, s in zip(numbers, num_idx, stated):
                 if s is None:
@@ -502,29 +518,35 @@ def build(names, pages, rules):
                 diff = _round(s - mine)
                 ok = abs(s - mine) <= 1e-6 * max(1, abs(s))
                 totals_ok &= ok
-                ck.append([page, line, c, s, _round(mine), diff, OK if ok else CHECK])
+                ck.append([page, line, c, s, _round(mine), diff, OK if ok else result(CHECK)])
     ck.append([])
     refused = sum(1 for p in pages if p["status"] != OK)
     checks = [
-        ("페이지 수", len(pages), None),
-        ("수집하지 않은 페이지(robots.txt 금지·오류 등)", refused, OK if refused == 0 else CHECK),
-        ("읽은 행 = 중복 + 합계 행 + 데이터 시트 행", f"{read} = {dups} + {ntot} + {len(data)}",
+        (label("페이지 수", "Pages"), len(pages), None),
+        (label("수집하지 않은 페이지(robots.txt 금지·오류 등)", "Skipped pages (robots.txt, errors, etc.)"),
+         refused, OK if refused == 0 else CHECK),
+        (label("읽은 행 = 중복 + 합계 행 + 데이터 시트 행", "Rows read = duplicates + total rows + data rows"),
+         f"{read} = {dups} + {ntot} + {len(data)}",
          OK if read == dups + ntot + len(data) else CHECK),
-        ("숫자로 못 읽은 행", fails, OK if fails == 0 else CHECK),
-        ("숫자 열 합계 대조", len(numbers), OK if data_sum_ok else CHECK),
+        (failed_rows, fails, OK if fails == 0 else CHECK),
+        (label("숫자 열 합계 대조", "Numeric column sums"), len(numbers), OK if data_sum_ok else CHECK),
     ]
     if totals:
-        checks.append(("페이지에 적힌 합계(계·합계 행) = 행을 더한 값", ntot, OK if totals_ok else CHECK))
-    ck.append(["확인 항목", "값", "결과"])
-    for row in checks:
-        ck.append(list(row))
+        checks.append((label("페이지에 적힌 합계(계·합계 행) = 행을 더한 값", "Stated page total = sum of page rows"),
+                       ntot, OK if totals_ok else CHECK))
+    ck.append(label(["확인 항목", "값", "결과"], ["Check", "Value", "Result"]))
+    for name, value, status in checks:
+        ck.append([name, value, result(status)])
     if failures:
         ck.append([])
-        ck.append(["숫자로 못 읽은 값", "원본 행", "열", "값"])
+        ck.append(label(["숫자로 못 읽은 값", "원본 행", "열", "값"],
+                        ["Non-numeric values", "Source row", "Column", "Value"]))
         for f in failures:
             ck.append(list(f))
     ck.append([])
-    ck.append(["수집 방식", f"User-Agent: {UA}; robots.txt 확인; 같은 사이트 요청 간격 {MIN_DELAY:g}초 이상; 로그인·쿠키 없음"])
+    policy = label(f"robots.txt 확인; 같은 사이트 요청 간격 {MIN_DELAY:g}초 이상; 로그인·쿠키 없음",
+                   f"robots.txt checked; at least {MIN_DELAY:g}s between requests to the same host; no login or cookies")
+    ck.append([label("수집 방식", "Fetching rules"), f"User-Agent: {UA}; {policy}"])
     for sh in wb.worksheets:
         for cell in sh[1]:
             cell.font = BOLD
@@ -548,6 +570,7 @@ def main(argv=None):
     ap.add_argument("--rules", help="쪽 번호·다음 쪽 링크·목록 선택자 등을 적은 rules.json")
     ap.add_argument("--table", help="몇 번째 표인지(1부터) 또는 CSS 선택자. 생략하면 칸이 가장 많은 표")
     ap.add_argument("--delay", type=float, help=f"같은 사이트 요청 간격(초, 최소 {MIN_DELAY:g})")
+    ap.add_argument("--labels", choices=("ko", "en"), default="ko", help="시트 이름과 라벨 언어 (기본: ko)")
     ap.add_argument("--version", action="version", version=f"webxl {__version__}")
     for stream in (sys.stdout, sys.stderr):  # a cp1252 Windows console must not turn a page name into a crash
         if isinstance(stream, io.TextIOWrapper):
@@ -563,7 +586,7 @@ def main(argv=None):
         if not any(p["rows"] for p in pages):
             reasons = "; ".join(f"{p['page']}: {p['note']}" for p in pages if p["note"])
             raise InputError("가져온 행이 없어 엑셀을 만들지 않았습니다. " + reasons)
-        wb, summary = build(names, pages, rules)
+        wb, summary = build(names, pages, rules, labels=a.labels)
         wb.save(a.out)
     except InputError as e:
         print(f"오류: {e}", file=sys.stderr)

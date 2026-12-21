@@ -63,7 +63,10 @@ webxl 결과.xlsx https://example.go.kr/stats/table.html              # 칸이 �
 webxl 결과.xlsx https://example.go.kr/stats/table.html --table 2    # 두 번째 표
 webxl 결과.xlsx 저장한페이지.html --table "table.wikitable"          # CSS 선택자로 고르기
 webxl 결과.xlsx --rules rules.json                                   # 여러 쪽, 목록 페이지
+python webxl.py 결과.xlsx tests/data/stats-table.html --labels en    # 저장소에서 영어 라벨로 실행
 ```
+
+기본값은 한국어(`--labels ko`)입니다. `--labels en`을 쓰면 시트 이름이 `Data`, `Checksum`으로 바뀌고, 도구가 덧붙이는 열 이름(`Source page`, `Source row`, `Check`)과 검산 항목이 영어로 표시됩니다. 원본 표의 열 이름과 값, 페이지별 메모, JSON 요약은 바뀌지 않습니다.
 
 규칙 파일 예시입니다. 쓸 수 있는 키는 `sources`, `pages`, `next`, `max_pages`, `table`, `item`, `fields`, `numbers`, `dedupe_on`, `paren_negative`, `delay_sec`이고, 모르는 키가 있으면 수집을 시작하기 전에 멈춥니다.
 
@@ -129,6 +132,8 @@ webxl out.xlsx https://en.wikipedia.org/wiki/List_of_countries_by_population_(Un
 webxl out.xlsx saved-page.html --table 2        # pick a table by number or CSS selector
 webxl out.xlsx --rules rules.json               # pages={page}, a "next" link, list items + fields
 ```
+
+Workbook labels default to Korean (`--labels ko`). From a source checkout, run `python webxl.py out.xlsx tests/data/stats-table.html --labels en` for English sheet names (`Data`, `Checksum`), added columns (`Source page`, `Source row`, `Check`) and checksum labels. Source headers and values, page notes and the JSON summary stay unchanged. The example reports `6 = 1 + 0 + 5` for “Rows read = duplicates + total rows + data rows” and exits with code 1 because `약 67만` needs a check.
 
 Multi-row headers are flattened (`Population / 2024`), row/colspans are filled, footnote markers are dropped. `1,234`, `25 863 502`, `△1,200`, `12.5%` become numbers; values that do not parse stay as text, highlighted, with the reason. A parenthesised number such as `(17)` is flagged rather than guessed (negative in accounts, a separate count in many statistics tables); set `"paren_negative": true` in the rules file when it means negative. A row whose first cell is `계`/`합계`/`Total` is kept out of the data and its figures are compared with the sum of that page's rows on the checksum sheet. Exit codes: 0 all OK, 1 workbook written but something to check, 2 nothing written.
 
