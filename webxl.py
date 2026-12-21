@@ -14,6 +14,7 @@ Exit codes: 0 = all pages read and every check OK, 1 = workbook written but the 
 something to check (refused or failed pages, values that did not parse), 2 = nothing could be written.
 """
 import argparse
+import io
 import json
 import re
 import sys
@@ -263,12 +264,13 @@ def pick(node, sel, page_url):
 NUM = re.compile(r"^[(△▲▽▼+\-−–]?\s*[₩$€£¥]?\s*\d[\d,]*(\.\d+)?\s*\)?\s*(%|원|명|개|건|가구|세|km²|㎢|억|만)?$")
 
 
-def to_number(v):
-    """'51,780,579' -> 51780579, '(5,000)' / '△5,000' / '−0.5' -> negative. Returns None if v is not a number."""
+def to_number(v, paren_negative=False):
     if v is None:
         return None
     s = re.sub(r"(?<=\d)[ \u00a0\u2009\u202f](?=\d{3}(?!\d))", "", str(v).strip())
     if not s or not NUM.match(s):
+        return None
+    if s[0] == "(" and not paren_negative:  # '(17)' may be a negative amount or a count shown apart: ask
         return None
     neg = s[0] in "(△▽▼−–-"  # △/▽/▼ mark decreases in Korean statistics, ▲ an increase
     digits = re.sub(r"[^0-9.]", "", s)
@@ -277,6 +279,7 @@ def to_number(v):
     return -n if neg else n
 
 
+TOTAL_LABELS = {"계", "합계", "총계", "전체합계", "Total", "TOTAL", "total", "Sum"}
 EMPTY = {"", "-", "–", "—", "…", "x", "X", "n/a", "N/A", "N/a", "— N/a", "– N/a", "- N/a"}
 
 
@@ -289,7 +292,7 @@ def numeric_columns(names, rows, forced=None):
     out = []
     for i, n in enumerate(names):
         vals = [r[i] for r in rows if r[i] not in EMPTY]
-        if len(vals) >= 2 and sum(to_number(v) is not None for v in vals) >= 0.8 * len(vals):
+        if len(vals) >= 2 and sum(to_number(v, True) is not None for v in vals) >= 0.8 * len(vals):
             out.append(n)
     return out
 
@@ -304,7 +307,7 @@ def load_rules(path):
     if not isinstance(rules, dict):
         raise InputError("규칙 파일은 { ... } 객체여야 합니다")
     known = {"sources", "pages", "next", "max_pages", "table", "item", "fields", "numbers", "dedupe_on",
-             "delay_sec", "_comment"}
+             "paren_negative", "delay_sec", "_comment"}
     extra = sorted(set(rules) - known)
     if extra:
         raise InputError(f"규칙 파일에 모르는 키가 있습니다: {', '.join(extra)} (쓸 수 있는 키: {', '.join(sorted(known))})")
@@ -412,20 +415,27 @@ def build(names, pages, rules):
             raise InputError(f"dedupe_on에 적은 열이 표에 없습니다: {', '.join(missing)}")
     key_idx = [names.index(c) for c in dedupe_cols] if dedupe_cols else list(range(len(names)))
 
-    data, failures, seen = [], [], {}
+    paren = bool(rules.get("paren_negative"))
+    data, failures, seen, totals, dup_rows = [], [], {}, [], []
     dup_sum: dict[str, float] = {c: 0 for c in numbers}
     raw_sum: dict[str, float] = {c: 0 for c in numbers}
     for p in pages:
-        p["dups"] = p["fails"] = p["kept"] = 0
+        p["dups"] = p["fails"] = p["kept"] = p["totals"] = 0
         for row, line in zip(p["rows"], p["lines"]):
+            if names and row[0].replace(" ", "") in TOTAL_LABELS:
+                totals.append((p["page"], line, [to_number(row[i], paren) for i in num_idx]))
+                p["totals"] += 1
+                continue
             values, why = list(row), []
             for c, i in zip(numbers, num_idx):
                 if row[i] in EMPTY:
                     values[i] = None
                     continue
-                n = to_number(row[i])
+                n = to_number(row[i], paren)
                 if n is None:
-                    why.append(f"{c}: 숫자가 아님({row[i]!r})")
+                    why.append(f"{c}: 괄호 숫자라 음수인지 따로 센 값인지 모름({row[i]!r})"
+                               if row[i].strip().startswith("(") and to_number(row[i], True) is not None
+                               else f"{c}: 숫자가 아님({row[i]!r})")
                     failures.append((p["page"], line, c, row[i]))
                 else:
                     values[i] = n
@@ -438,6 +448,7 @@ def build(names, pages, rules):
                 for c, i in zip(numbers, num_idx):
                     if isinstance(values[i], (int, float)):
                         dup_sum[c] += values[i]
+                        dup_rows.append((p["page"], values[i], c))
                 continue
             seen[key] = (p["page"], line)
             p["kept"] += 1
@@ -464,6 +475,7 @@ def build(names, pages, rules):
     read = sum(len(p["rows"]) for p in pages)
     dups = sum(p.get("dups", 0) for p in pages)
     fails = sum(p.get("fails", 0) for p in pages)
+    ntot = len(totals)
     ck.append(["합계", None, read, dups, len(data), fails, None])
     ck.append([])
     ck.append(["숫자 열", "읽은 값 합계", "중복으로 뺀 값 합계", "데이터 시트 합계", "읽은 값 - 중복 = 데이터", "엑셀 SUM 수식"])
@@ -477,15 +489,32 @@ def build(names, pages, rules):
                    f"=SUM(데이터!{col}2:{col}{max(2, len(data) + 1)})"])
     if not numbers:
         ck.append(["(숫자 열 없음)"])
+    totals_ok = True
+    if totals:
+        ck.append([])
+        ck.append(["페이지의 합계 행", "원본 행", "열", "페이지에 적힌 합계", "그 페이지 행을 더한 값", "차이", "결과"])
+        for page, line, stated in totals:
+            for c, i, s in zip(numbers, num_idx, stated):
+                if s is None:
+                    continue
+                mine = sum(v[0][i] for v in data if v[1] == page and isinstance(v[0][i], (int, float)))
+                mine += sum(d[1] for d in dup_rows if d[0] == page and d[2] == c)
+                diff = _round(s - mine)
+                ok = abs(s - mine) <= 1e-6 * max(1, abs(s))
+                totals_ok &= ok
+                ck.append([page, line, c, s, _round(mine), diff, OK if ok else CHECK])
     ck.append([])
     refused = sum(1 for p in pages if p["status"] != OK)
     checks = [
         ("페이지 수", len(pages), None),
         ("수집하지 않은 페이지(robots.txt 금지·오류 등)", refused, OK if refused == 0 else CHECK),
-        ("읽은 행 = 중복 + 데이터 시트 행", f"{read} = {dups} + {len(data)}", OK if read == dups + len(data) else CHECK),
+        ("읽은 행 = 중복 + 합계 행 + 데이터 시트 행", f"{read} = {dups} + {ntot} + {len(data)}",
+         OK if read == dups + ntot + len(data) else CHECK),
         ("숫자로 못 읽은 행", fails, OK if fails == 0 else CHECK),
         ("숫자 열 합계 대조", len(numbers), OK if data_sum_ok else CHECK),
     ]
+    if totals:
+        checks.append(("페이지에 적힌 합계(계·합계 행) = 행을 더한 값", ntot, OK if totals_ok else CHECK))
     ck.append(["확인 항목", "값", "결과"])
     for row in checks:
         ck.append(list(row))
@@ -504,7 +533,7 @@ def build(names, pages, rules):
             sh.column_dimensions[get_column_letter(ci)].width = min(max(8, w * 1.2), 60)
     status = OK if all(r[2] in (None, OK) for r in checks) else CHECK
     summary = {"pages": len(pages), "refused": refused, "rows_read": read, "duplicates": dups, "rows": len(data),
-               "parse_failures": fails, "numeric_columns": numbers, "check": status}
+               "parse_failures": fails, "total_rows": ntot, "numeric_columns": numbers, "check": status}
     return wb, summary
 
 
@@ -520,6 +549,9 @@ def main(argv=None):
     ap.add_argument("--table", help="몇 번째 표인지(1부터) 또는 CSS 선택자. 생략하면 칸이 가장 많은 표")
     ap.add_argument("--delay", type=float, help=f"같은 사이트 요청 간격(초, 최소 {MIN_DELAY:g})")
     ap.add_argument("--version", action="version", version=f"webxl {__version__}")
+    for stream in (sys.stdout, sys.stderr):  # a cp1252 Windows console must not turn a page name into a crash
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
     a = ap.parse_args(argv)
     try:
         if not a.out.lower().endswith(".xlsx"):

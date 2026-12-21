@@ -18,7 +18,9 @@
 
 - 주소 하나를 주면 그 페이지에서 칸이 가장 많은 `<table>`을 읽습니다. `--table 3`이나 `--table "#pop"`처럼 표를 고를 수 있습니다. 브라우저에서 저장한 `.html` 파일도 같은 방식으로 읽습니다.
 - 두 줄 이상 머리글(`rowspan`/`colspan`)을 `인구(명) / 2024`처럼 한 줄 열 이름으로 펴고, 위아래로 합쳐진 칸은 각 행에 같은 값을 채웁니다. 각주 번호(`[1]`)는 지웁니다.
-- `9,386,034`, `25 863 502`, `(5,000)`, `△1,200`, `12.5%`, `7,500원`을 엑셀 숫자로 저장합니다. 열의 80% 이상이 숫자이면 숫자 열로 봅니다. `-`, `…`, `N/a`는 빈 칸으로 둡니다.
+- `9,386,034`, `25 863 502`, `△1,200`, `12.5%`, `7,500원`을 엑셀 숫자로 저장합니다. 열의 80% 이상이 숫자이면 숫자 열로 봅니다. `-`, `…`, `N/a`는 빈 칸으로 둡니다.
+- `(17)`처럼 괄호로 감싼 숫자는 기본으로 `확인 필요`입니다. 회계표에서는 음수지만, 통계표에서는 "따로 센 값"(예: 행정구가 아닌 일반구 17개)일 때가 많아서 도구가 정하지 않습니다. 음수가 맞으면 규칙 파일에 `"paren_negative": true`를 적으세요.
+- 첫 칸이 `계`, `합계`, `총계`, `Total`인 행은 데이터에 넣지 않고, 그 합계를 같은 페이지 행을 더한 값과 열마다 비교해 `검산`에 적습니다. 페이지의 합계와 행의 합이 다르면(오래된 합계, 빠진 행, 괄호 값) `확인 필요`입니다.
 - 숫자 열인데 숫자로 읽지 못한 값(`약 67만`, `문의`)은 지우지 않고 글자 그대로 두고 `확인 필요` 열에 이유를 적어 빨갛게 칠합니다.
 - 모든 값이 같은 행(또는 `dedupe_on`으로 정한 열이 같은 행)은 처음 나온 것만 남깁니다.
 - 모든 행에 `원본 페이지`와 `원본 행` 번호를 붙입니다.
@@ -63,7 +65,7 @@ webxl 결과.xlsx 저장한페이지.html --table "table.wikitable"          # C
 webxl 결과.xlsx --rules rules.json                                   # 여러 쪽, 목록 페이지
 ```
 
-규칙 파일 예시입니다. 쓸 수 있는 키는 `sources`, `pages`, `next`, `max_pages`, `table`, `item`, `fields`, `numbers`, `dedupe_on`, `delay_sec`이고, 모르는 키가 있으면 수집을 시작하기 전에 멈춥니다.
+규칙 파일 예시입니다. 쓸 수 있는 키는 `sources`, `pages`, `next`, `max_pages`, `table`, `item`, `fields`, `numbers`, `dedupe_on`, `paren_negative`, `delay_sec`이고, 모르는 키가 있으면 수집을 시작하기 전에 멈춥니다.
 
 ```json
 {
@@ -88,9 +90,9 @@ webxl 결과.xlsx --rules rules.json                                   # 여러 
 | 시트 | 내용 |
 |---|---|
 | `데이터` | 모은 행, 맨 뒤에 `원본 페이지`, `원본 행`, `확인 필요` |
-| `검산` | 페이지별 읽은 행·중복·데이터 시트 행·숫자로 못 읽은 행, 숫자 열마다 읽은 값 합계 - 중복 합계 = 데이터 시트 합계 대조와 엑셀 `SUM` 수식, 확인 항목 OK/확인 필요, 숫자로 못 읽은 값 목록, 수집 방식(User-Agent, 간격) |
+| `검산` | 페이지별 읽은 행·중복·데이터 시트 행·숫자로 못 읽은 행, 숫자 열마다 읽은 값 합계 - 중복 합계 = 데이터 시트 합계 대조와 엑셀 `SUM` 수식, 페이지에 적힌 합계 행과 행을 더한 값의 차이, 확인 항목 OK/확인 필요, 숫자로 못 읽은 값 목록, 수집 방식(User-Agent, 간격) |
 
-예: [tests/data/stats-table.html](tests/data/stats-table.html)(합성 6행, 중복 1, `약 67만` 1개)을 넣으면 `데이터` 5행, `검산`의 "읽은 행 = 중복 + 데이터 시트 행"이 `6 = 1 + 5 OK`, "숫자로 못 읽은 행"이 `1 확인 필요`로 나오고 종료 코드는 1입니다.
+예: [tests/data/stats-table.html](tests/data/stats-table.html)(합성 6행, 중복 1, `약 67만` 1개)을 넣으면 `데이터` 5행, `검산`의 "읽은 행 = 중복 + 합계 행 + 데이터 시트 행"이 `6 = 1 + 0 + 5 OK`, "숫자로 못 읽은 행"이 `1 확인 필요`로 나오고 종료 코드는 1입니다.
 
 ## 한계
 
@@ -128,7 +130,7 @@ webxl out.xlsx saved-page.html --table 2        # pick a table by number or CSS 
 webxl out.xlsx --rules rules.json               # pages={page}, a "next" link, list items + fields
 ```
 
-Multi-row headers are flattened (`Population / 2024`), row/colspans are filled, footnote markers are dropped. `1,234`, `25 863 502`, `(5,000)`, `△1,200`, `12.5%` become numbers; values that do not parse stay as text, highlighted, with the reason. Exit codes: 0 all OK, 1 workbook written but something to check, 2 nothing written.
+Multi-row headers are flattened (`Population / 2024`), row/colspans are filled, footnote markers are dropped. `1,234`, `25 863 502`, `△1,200`, `12.5%` become numbers; values that do not parse stay as text, highlighted, with the reason. A parenthesised number such as `(17)` is flagged rather than guessed (negative in accounts, a separate count in many statistics tables); set `"paren_negative": true` in the rules file when it means negative. A row whose first cell is `계`/`합계`/`Total` is kept out of the data and its figures are compared with the sum of that page's rows on the checksum sheet. Exit codes: 0 all OK, 1 workbook written but something to check, 2 nothing written.
 
 Windows without Python: download `webxl-<version>-windows-x64.zip` from [Releases](https://github.com/GeunwooH/webxl-checksum/releases/latest), check its SHA-256 against the `.sha256` file, run `collect-here.bat` and paste a URL (or drop a saved `.html` on it). See [docs/windows.md](docs/windows.md).
 
