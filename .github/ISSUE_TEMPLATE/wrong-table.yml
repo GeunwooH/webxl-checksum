@@ -1,0 +1,25 @@
+name: 표를 잘못 읽었어요 / Wrong table output
+description: 어떤 공개 페이지에서 결과가 틀렸는지 알려 주세요
+labels: [bug]
+body:
+  - type: input
+    id: url
+    attributes:
+      label: 공개 페이지 주소 / Public page URL
+      description: 로그인해야 보이는 페이지는 적지 마세요 / no pages behind a login
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: 명령 / Command
+      placeholder: webxl out.xlsx "https://..." --table 2
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: 출력과 틀린 곳 / Output and what is wrong
+      description: 화면 출력(JSON 한 줄)과 검산 시트에서 이상한 칸 / the JSON line and the cells that look wrong
+    validations:
+      required: true

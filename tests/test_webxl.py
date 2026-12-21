@@ -1,0 +1,173 @@
+import json
+from pathlib import Path
+
+import pytest
+from openpyxl import load_workbook
+
+import webxl
+
+DATA = Path(__file__).parent / "data"
+
+
+def sheet_rows(path, name):
+    return [list(r) for r in load_workbook(path)[name].iter_rows(values_only=True)]
+
+
+def find(rows, label):
+    return next(r for r in rows if r and r[0] == label)
+
+
+def test_table_page_headers_numbers_duplicates_and_failures(tmp_path, capsys):
+    out = tmp_path / "out.xlsx"
+    code = webxl.main([str(out), str(DATA / "stats-table.html")])
+    assert code == 1  # 약 67만 is not a number, so the 검산 sheet asks for a check
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["rows_read"] == 6 and summary["duplicates"] == 1 and summary["rows"] == 5
+    assert summary["parse_failures"] == 1
+    data = sheet_rows(out, "데이터")
+    assert data[0][:4] == ["시도", "인구(명) / 2023", "인구(명) / 2024", "면적(km²)"]
+    assert data[1][:4] == ["서울", 9386034, 9331828, 605.2]
+    assert data[4][3] is None  # '-' is an empty value, not a failure
+    assert data[5][2] == "약 67만" and "숫자가 아님" in str(data[5][-1])
+    check = sheet_rows(out, "검산")
+    assert find(check, "인구(명) / 2023")[1:5] == [9386034 + 3293362 * 2 + 2374960 + 386525 + 675252, 3293362,
+                                                  9386034 + 3293362 + 2374960 + 386525 + 675252, "OK"]
+    assert find(check, "숫자로 못 읽은 행")[1:3] == [1, "확인 필요"]
+    assert find(check, "읽은 행 = 중복 + 데이터 시트 행")[1:3] == ["6 = 1 + 5", "OK"]
+
+
+def test_list_pages_follow_next_link_and_dedupe_on_column(tmp_path, capsys):
+    out = tmp_path / "list.xlsx"
+    code = webxl.main([str(out), "--rules", str(DATA / "list-rules.json")])
+    summary = json.loads(capsys.readouterr().out)
+    assert code == 1 and summary["pages"] == 2
+    assert (summary["rows_read"], summary["duplicates"], summary["rows"], summary["parse_failures"]) == (5, 1, 4, 1)
+    data = sheet_rows(out, "데이터")
+    assert [r[0] for r in data[1:]] == ["사과", "배", "당근", "감자"]
+    assert data[1][2] == 1200
+    check = sheet_rows(out, "검산")
+    assert find(check, "가격")[1:5] == [1200 + 2500 + 800 + 800, 800, 4500, "OK"]
+
+
+class FakeWeb:
+    def __init__(self, pages):
+        self.pages = pages
+        self.calls = []
+
+    def __call__(self, url):
+        self.calls.append(url)
+        if url not in self.pages:
+            return 404, b"", None
+        status, text = self.pages[url]
+        return status, text.encode("utf-8"), "utf-8"
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    waits = []
+    now = [0.0]
+    monkeypatch.setattr(webxl, "sleep", lambda s: (waits.append(s), now.__setitem__(0, now[0] + s)))
+    monkeypatch.setattr(webxl, "clock", lambda: now[0])
+    return waits
+
+
+TABLE = (DATA / "stats-table.html").read_text(encoding="utf-8")
+
+
+def test_robots_disallowed_page_is_refused_and_never_fetched(monkeypatch, tmp_path, capsys, no_sleep):
+    web = FakeWeb({
+        "https://stats.example/robots.txt": (200, "User-agent: *\nDisallow: /private/\n"),
+        "https://stats.example/open/a.html": (200, TABLE),
+        "https://stats.example/private/b.html": (200, TABLE),
+    })
+    monkeypatch.setattr(webxl, "http_get", web)
+    out = tmp_path / "o.xlsx"
+    code = webxl.main([str(out), "https://stats.example/open/a.html", "https://stats.example/private/b.html"])
+    assert code == 1
+    assert "https://stats.example/private/b.html" not in web.calls
+    assert "robots.txt가 이 주소 수집을 금지" in capsys.readouterr().err
+    check = sheet_rows(out, "검산")
+    refused = find(check, "https://stats.example/private/b.html")
+    assert refused[1] == "확인 필요" and "robots.txt" in str(refused[-1])
+
+
+def test_everything_disallowed_writes_nothing_and_says_why(monkeypatch, tmp_path, capsys, no_sleep):
+    web = FakeWeb({"https://x.example/robots.txt": (200, "User-agent: webxl-checksum\nDisallow: /\n"),
+                   "https://x.example/t.html": (200, TABLE)})
+    monkeypatch.setattr(webxl, "http_get", web)
+    out = tmp_path / "o.xlsx"
+    assert webxl.main([str(out), "https://x.example/t.html"]) == 2
+    assert not out.exists()
+    assert "robots.txt" in capsys.readouterr().err
+    assert web.calls == ["https://x.example/robots.txt"]
+
+
+def test_delay_between_requests_and_crawl_delay(monkeypatch, no_sleep):
+    web = FakeWeb({"https://s.example/robots.txt": (200, "User-agent: *\nCrawl-delay: 3\n"),
+                   "https://s.example/1": (200, TABLE), "https://s.example/2": (200, TABLE)})
+    monkeypatch.setattr(webxl, "http_get", web)
+    f = webxl.Fetcher(delay=0.1)  # below the minimum: raised to 1 second
+    assert f.delay == 1.0
+    f.get("https://s.example/1")
+    f.get("https://s.example/2")
+    assert web.calls == ["https://s.example/robots.txt", "https://s.example/1", "https://s.example/2"]
+    assert no_sleep == [3.0, 3.0]
+
+
+@pytest.mark.parametrize("status, expect", [(403, "로그인"), (401, "로그인"), (429, "HTTP 429")])
+def test_login_or_rate_limited_pages_are_not_retried(monkeypatch, status, expect, no_sleep):
+    web = FakeWeb({"https://l.example/robots.txt": (404, ""), "https://l.example/t": (status, "")})
+    monkeypatch.setattr(webxl, "http_get", web)
+    html, why = webxl.Fetcher().get("https://l.example/t")
+    assert html is None and expect in why
+    assert web.calls.count("https://l.example/t") == 1
+
+
+def test_robots_server_error_means_do_not_fetch(monkeypatch, no_sleep):
+    web = FakeWeb({"https://e.example/robots.txt": (503, ""), "https://e.example/t": (200, TABLE)})
+    monkeypatch.setattr(webxl, "http_get", web)
+    html, why = webxl.Fetcher().get("https://e.example/t")
+    assert html is None and "robots.txt" in str(why)
+    assert "https://e.example/t" not in web.calls
+
+
+def test_header_only_rows_inside_the_body_are_left_out_and_noted(tmp_path, capsys):
+    page = tmp_path / "t.html"
+    page.write_text("<table><tr><th>연령</th><th>명</th></tr><tr><td>0-4</td><td>1,000</td></tr>"
+                    "<tr><th>Age</th><th>Total</th></tr><tr><td>5-9</td><td>2,000</td></tr></table>", encoding="utf-8")
+    out = tmp_path / "o.xlsx"
+    assert webxl.main([str(out), str(page)]) == 0
+    assert [r[:2] for r in sheet_rows(out, "데이터")] == [["연령", "명"], ["0-4", 1000], ["5-9", 2000]]
+    assert "머리글 칸" in str(sheet_rows(out, "검산")[1][-1])
+
+
+def test_korean_url_is_percent_encoded_before_the_request():
+    url = webxl.to_ascii_url("https://ko.wikipedia.org/wiki/대한민국의_인구?q=서울&a=1")
+    assert url == ("https://ko.wikipedia.org/wiki/%EB%8C%80%ED%95%9C%EB%AF%BC%EA%B5%AD%EC%9D%98_%EC%9D%B8%EA%B5%AC"
+                   "?q=%EC%84%9C%EC%9A%B8&a=1")
+    assert webxl.to_ascii_url(url) == url
+
+
+def test_user_agent_names_the_tool():
+    assert webxl.UA.startswith("webxl-checksum/") and webxl.HOMEPAGE in webxl.UA
+
+
+@pytest.mark.parametrize("text, value", [("1,234", 1234), ("(5,000)", -5000), ("△1,200", -1200), ("▲3", 3),
+                                         ("12.5%", 12.5), ("25 863 502", 25863502), ("1\u00a0234", 1234), ("2020 12", None), ("7,500원", 7500), ("−0.5", -0.5), ("약 67만", None),
+                                         ("2024년", None), ("", None), ("A-1", None)])
+def test_to_number(text, value):
+    assert webxl.to_number(text) == value
+
+
+def test_pages_rule_expands_page_numbers():
+    pages = webxl.page_list([], {"pages": {"url": "https://a.example/list?page={page}", "from": 1, "to": 3}})
+    assert pages == [f"https://a.example/list?page={n}" for n in (1, 2, 3)]
+    with pytest.raises(webxl.InputError):
+        webxl.page_list([], {"pages": {"url": "https://a.example/list", "to": 2}})
+
+
+def test_bad_rules_file_is_an_input_error(tmp_path, capsys):
+    bad = tmp_path / "rules.json"
+    bad.write_text('{"sources": ["a.html"], "login": "me"}', encoding="utf-8")
+    assert webxl.main([str(tmp_path / "o.xlsx"), "--rules", str(bad)]) == 2
+    assert "모르는 키" in capsys.readouterr().err

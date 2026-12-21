@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "webxl-checksum"
+version = "0.1.0"
+description = "Public web table or list pages to one Excel workbook with a checksum sheet (검산 시트), robots.txt-respecting"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+keywords = ["excel", "xlsx", "html-table", "web-scraping", "robots-txt", "checksum", "korean", "statistics"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Natural Language :: Korean",
+    "Natural Language :: English",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Office/Business :: Financial :: Spreadsheet",
+    "Topic :: Utilities",
+]
+dependencies = ["beautifulsoup4>=4.12", "openpyxl>=3.1"]
+
+[project.scripts]
+webxl = "webxl:main"
+
+[project.urls]
+Homepage = "https://github.com/GeunwooH/webxl-checksum"
+Changelog = "https://github.com/GeunwooH/webxl-checksum/blob/main/CHANGELOG.md"
+Issues = "https://github.com/GeunwooH/webxl-checksum/issues"
+
+[tool.setuptools]
+py-modules = ["webxl"]

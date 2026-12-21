@@ -1,0 +1,9 @@
+{
+  "_comment": "목록 페이지 2쪽: 항목 선택자, 열별 선택자, 다음 쪽 링크, 숫자 열, 중복 기준",
+  "sources": ["list-1.html"],
+  "next": "a.next",
+  "item": "li.item",
+  "fields": {"상품": "a.name", "주소": "a.name@href", "가격": "span.price", "분류": "span.cat"},
+  "numbers": ["가격"],
+  "dedupe_on": ["주소"]
+}

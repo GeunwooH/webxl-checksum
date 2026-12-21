@@ -1,0 +1,71 @@
+{
+  "_comment": "Saved pages only, no network. pages/*.html: Korean Wikipedia articles, CC BY-SA 4.0, only table.wikitable elements kept (source URL in each file). tests/data: synthetic pages written for this repo (MIT).",
+  "cases": [
+    {
+      "name": "kowiki-population-largest",
+      "inputs": [
+        "tests/regression/pages/kowiki-population.html"
+      ],
+      "args": []
+    },
+    {
+      "name": "kowiki-population-table3",
+      "inputs": [
+        "tests/regression/pages/kowiki-population.html"
+      ],
+      "args": [
+        "--table",
+        "3"
+      ]
+    },
+    {
+      "name": "kowiki-population-table1",
+      "inputs": [
+        "tests/regression/pages/kowiki-population.html"
+      ],
+      "args": [
+        "--table",
+        "1"
+      ]
+    },
+    {
+      "name": "kowiki-admin-divisions",
+      "inputs": [
+        "tests/regression/pages/kowiki-admin-divisions.html"
+      ],
+      "args": []
+    },
+    {
+      "name": "kowiki-admin-divisions-table2",
+      "inputs": [
+        "tests/regression/pages/kowiki-admin-divisions.html"
+      ],
+      "args": [
+        "--table",
+        "2"
+      ]
+    },
+    {
+      "name": "synthetic-stats-table",
+      "inputs": [
+        "tests/data/stats-table.html"
+      ],
+      "args": []
+    },
+    {
+      "name": "synthetic-list-two-pages",
+      "inputs": [],
+      "args": [
+        "--rules",
+        "tests/data/list-rules.json"
+      ]
+    },
+    {
+      "name": "no-table",
+      "inputs": [
+        "tests/data/list-2.html"
+      ],
+      "args": []
+    }
+  ]
+}

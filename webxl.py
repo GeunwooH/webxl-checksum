@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+"""webxl-checksum: 공개 웹 페이지의 HTML 표나 목록을 모아 검산 시트가 붙은 엑셀 한 파일로 만든다.
+
+usage:
+  webxl OUT.xlsx URL_OR_HTML [URL_OR_HTML ...] [--table N|CSS] [--rules rules.json]
+  webxl OUT.xlsx --rules rules.json            (페이지 목록·다음 쪽 규칙을 규칙 파일에 적은 경우)
+
+Fetching rules (never relaxed by any option):
+  * robots.txt is read for every host; a disallowed page is refused and reported, never fetched.
+  * at least 1 second between requests to the same host (more if robots.txt asks via Crawl-delay).
+  * a clear User-Agent naming this tool and its homepage; no cookies, no login, no retries on 401/403/429.
+  * at most 200 pages per run.
+Exit codes: 0 = all pages read and every check OK, 1 = workbook written but the 검산 sheet shows
+something to check (refused or failed pages, values that did not parse), 2 = nothing could be written.
+"""
+import argparse
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+import urllib.robotparser
+from pathlib import Path
+from urllib.parse import quote, urljoin, urlparse
+
+from bs4 import BeautifulSoup
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+__version__ = "0.1.0"
+HOMEPAGE = "https://github.com/GeunwooH/webxl-checksum"
+UA = f"webxl-checksum/{__version__} (+{HOMEPAGE})"
+UA_TOKEN = "webxl-checksum"
+MIN_DELAY = 1.0
+MAX_PAGES = 200
+BOLD = Font(bold=True)
+RED = PatternFill("solid", fgColor="FFC7CE")
+OK, CHECK = "OK", "확인 필요"
+
+
+class InputError(Exception):
+    pass
+
+
+def to_ascii_url(url):
+    p = urlparse(url)
+    return p._replace(netloc=p.netloc.encode("idna").decode("ascii"),
+                      path=quote(p.path, safe="/%:@!$&'()*+,;=-._~"),
+                      query=quote(p.query, safe="=&%:@!$'()*+,;/?-._~")).geturl()
+
+
+def http_get(url):
+    url = to_ascii_url(url)
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html,text/plain;q=0.9,*/*;q=0.5"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, r.read(), r.headers.get_content_charset()
+    except urllib.error.HTTPError as e:
+        return e.code, b"", None
+
+
+sleep = time.sleep
+clock = time.monotonic
+
+
+class Fetcher:
+    """Reads robots.txt once per host, refuses disallowed pages and keeps a delay between requests."""
+
+    def __init__(self, delay=MIN_DELAY):
+        self.delay = max(MIN_DELAY, float(delay))
+        self.robots = {}
+        self.last = {}
+
+    def _wait(self, host, extra=0.0):
+        gap = max(self.delay, extra)
+        if host in self.last:
+            left = gap - (clock() - self.last[host])
+            if left > 0:
+                sleep(left)
+        self.last[host] = clock()
+
+    def robots_for(self, url):
+        """Return (parser or None, note). None means robots.txt could not be read safely: refuse."""
+        p = urlparse(url)
+        base = f"{p.scheme}://{p.netloc}"
+        if base not in self.robots:
+            self._wait(p.netloc)
+            try:
+                status, body, _ = http_get(base + "/robots.txt")
+            except Exception as e:
+                self.robots[base] = (None, f"robots.txt를 읽지 못함({type(e).__name__})")
+                return self.robots[base]
+            rp = urllib.robotparser.RobotFileParser()
+            if status >= 500:
+                self.robots[base] = (None, f"robots.txt 서버 오류 HTTP {status}")
+                return self.robots[base]
+            if status >= 400:  # RFC 9309: an unavailable robots.txt (4xx) means no restrictions
+                rp.parse([])
+                note = f"robots.txt 없음(HTTP {status}), 제한 없음으로 처리"
+            else:
+                rp.parse(body.decode("utf-8", "replace").splitlines())
+                note = "robots.txt 확인"
+            self.robots[base] = (rp, note)
+        return self.robots[base]
+
+    def get(self, url):
+        """Return (html text, None) or (None, reason). Never fetches a page robots.txt disallows."""
+        rp, note = self.robots_for(url)
+        if rp is None:
+            return None, f"수집 안 함: {note}"
+        if not rp.can_fetch(UA_TOKEN, url):
+            return None, "robots.txt가 이 주소 수집을 금지해서 가져오지 않음"
+        crawl = rp.crawl_delay(UA_TOKEN) or 0
+        self._wait(urlparse(url).netloc, float(crawl))
+        try:
+            status, body, charset = http_get(url)
+        except Exception as e:
+            return None, f"접속 실패: {type(e).__name__}: {e}"
+        if status in (401, 403):
+            return None, f"HTTP {status}: 로그인이나 권한이 필요한 페이지라 수집하지 않음"
+        if status == 429:
+            return None, "HTTP 429: 사이트가 요청을 줄여 달라고 해서 멈춤"
+        if status >= 400:
+            return None, f"HTTP {status}"
+        return decode(body, charset), None
+
+
+def decode(body, charset=None):
+    if charset:
+        try:
+            return body.decode(charset)
+        except (LookupError, UnicodeDecodeError):
+            pass
+    m = re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", body[:4096], re.I)
+    for enc in ([m.group(1).decode("ascii")] if m else []) + ["utf-8", "cp949"]:
+        try:
+            return body.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return body.decode("utf-8", "replace")
+
+
+def is_url(s):
+    return urlparse(str(s)).scheme in ("http", "https")
+
+
+def read_source(src, fetcher):
+    if is_url(src):
+        return fetcher.get(src)
+    p = Path(src)
+    if not p.is_file():
+        return None, "파일이 없음"
+    return decode(p.read_bytes()), None
+
+
+def clean_text(el):
+    for junk in el.select("sup.reference, style, script, .sortkey, [style*='display:none']"):
+        junk.decompose()
+    for br in el.find_all("br"):
+        br.replace_with(" ")
+    return re.sub(r"\s+", " ", el.get_text(" ")).strip()
+
+
+def table_grid(table):
+    rows = [tr for tr in table.find_all("tr") if tr.find_parent("table") is table]
+    grid, pending, th_only = [], {}, []
+    header_rows = 0
+    for ri, tr in enumerate(rows):
+        cells = tr.find_all(["td", "th"], recursive=False)
+        row, ci = [], 0
+        is_header = bool(cells) and all(c.name == "th" for c in cells) and (tr.find_parent("thead") is not None
+                                                                             or ri == header_rows)
+        for c in cells + [None]:
+            while ci in pending:
+                text, left = pending[ci]
+                row.append(text)
+                if left > 1:
+                    pending[ci] = (text, left - 1)
+                else:
+                    del pending[ci]
+                ci += 1
+            if c is None:
+                break
+            text = clean_text(c)
+            span = _int(c.get("colspan"), 1)
+            down = _int(c.get("rowspan"), 1)
+            for _ in range(span):
+                row.append(text)
+                if down > 1:
+                    pending[ci] = (text, down - 1)
+                ci += 1
+        if not any(row):
+            continue
+        if is_header and header_rows == len(grid):
+            header_rows += 1
+        grid.append(row)
+        th_only.append(bool(cells) and all(c.name == "th" for c in cells))
+    width = max((len(r) for r in grid), default=0)
+    return [r + [""] * (width - len(r)) for r in grid], header_rows, th_only
+
+
+def _int(v, default):
+    try:
+        return max(1, min(int(str(v).strip()), 1000))
+    except (TypeError, ValueError):
+        return default
+
+
+def header_names(grid, header_rows):
+    if header_rows == 0:
+        return [f"열{i + 1}" for i in range(len(grid[0]))] if grid else []
+    names = []
+    for ci in range(len(grid[0])):
+        parts = []
+        for r in grid[:header_rows]:
+            if r[ci] and (not parts or parts[-1] != r[ci]):
+                parts.append(r[ci])
+        names.append(" / ".join(parts) or f"열{ci + 1}")
+    seen = {}
+    for i, n in enumerate(names):
+        if n in seen:
+            seen[n] += 1
+            names[i] = f"{n} ({seen[n]})"
+        else:
+            seen[n] = 1
+    return names
+
+
+def choose_table(soup, which):
+    tables = soup.find_all("table")
+    if not tables:
+        return None, "표(<table>)가 없음"
+    if which is None:
+        best = max(tables, key=lambda t: len(t.find_all(["td", "th"])))
+        return best, None
+    if re.fullmatch(r"\d+", str(which)):
+        n = int(which)
+        if not 1 <= n <= len(tables):
+            return None, f"{n}번째 표가 없음(이 페이지의 표는 {len(tables)}개)"
+        return tables[n - 1], None
+    t = soup.select_one(str(which))
+    if t is None or t.name != "table":
+        t = t.find("table") if t is not None else None
+    return (t, None) if t is not None else (None, f"선택자 {which!r}에 맞는 표가 없음")
+
+
+def pick(node, sel, page_url):
+    """'css@attr' -> attribute (href/src resolved to an absolute URL), 'css' -> text, '@attr' -> own attribute."""
+    css, _, attr = sel.partition("@")
+    el = node.select_one(css) if css else node
+    if el is None:
+        return None
+    if attr:
+        v = el.get(attr)
+        if isinstance(v, list):
+            v = " ".join(v)
+        return urljoin(page_url, v) if v and attr in ("href", "src") else v
+    return clean_text(el)
+
+
+NUM = re.compile(r"^[(△▲▽▼+\-−–]?\s*[₩$€£¥]?\s*\d[\d,]*(\.\d+)?\s*\)?\s*(%|원|명|개|건|가구|세|km²|㎢|억|만)?$")
+
+
+def to_number(v):
+    """'51,780,579' -> 51780579, '(5,000)' / '△5,000' / '−0.5' -> negative. Returns None if v is not a number."""
+    if v is None:
+        return None
+    s = re.sub(r"(?<=\d)[ \u00a0\u2009\u202f](?=\d{3}(?!\d))", "", str(v).strip())
+    if not s or not NUM.match(s):
+        return None
+    neg = s[0] in "(△▽▼−–-"  # △/▽/▼ mark decreases in Korean statistics, ▲ an increase
+    digits = re.sub(r"[^0-9.]", "", s)
+    n = float(digits)
+    n = int(n) if n.is_integer() and "." not in digits else n
+    return -n if neg else n
+
+
+EMPTY = {"", "-", "–", "—", "…", "x", "X", "n/a", "N/A", "N/a", "— N/a", "– N/a", "- N/a"}
+
+
+def numeric_columns(names, rows, forced=None):
+    if forced is not None:
+        unknown = [c for c in forced if c not in names]
+        if unknown:
+            raise InputError(f"numbers에 적은 열이 표에 없습니다: {', '.join(unknown)} (있는 열: {', '.join(names)})")
+        return list(forced)
+    out = []
+    for i, n in enumerate(names):
+        vals = [r[i] for r in rows if r[i] not in EMPTY]
+        if len(vals) >= 2 and sum(to_number(v) is not None for v in vals) >= 0.8 * len(vals):
+            out.append(n)
+    return out
+
+
+def load_rules(path):
+    try:
+        rules = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        raise InputError(f"규칙 파일이 없습니다: {path}")
+    except json.JSONDecodeError as e:
+        raise InputError(f"규칙 파일 JSON 오류: {path} {e.lineno}행 {e.colno}열: {e.msg}")
+    if not isinstance(rules, dict):
+        raise InputError("규칙 파일은 { ... } 객체여야 합니다")
+    known = {"sources", "pages", "next", "max_pages", "table", "item", "fields", "numbers", "dedupe_on",
+             "delay_sec", "_comment"}
+    extra = sorted(set(rules) - known)
+    if extra:
+        raise InputError(f"규칙 파일에 모르는 키가 있습니다: {', '.join(extra)} (쓸 수 있는 키: {', '.join(sorted(known))})")
+    if "item" in rules and not isinstance(rules.get("fields"), dict):
+        raise InputError("item을 쓰면 fields도 {\"열 이름\": \"CSS 선택자\"} 형태로 적어야 합니다")
+    base = Path(path).resolve().parent
+    rules["sources"] = [s if is_url(s) else str(base / s) for s in rules.get("sources", [])]
+    return rules
+
+
+def page_list(sources, rules):
+    pages = list(sources) + list(rules.get("sources", []))
+    spec = rules.get("pages")
+    if spec:
+        if "{page}" not in spec.get("url", ""):
+            raise InputError("pages.url에 쪽 번호 자리 {page}가 있어야 합니다")
+        a, b = int(spec.get("from", 1)), int(spec["to"])
+        if b - a + 1 > MAX_PAGES:
+            raise InputError(f"한 번에 {MAX_PAGES}쪽까지만 수집합니다(요청 {b - a + 1}쪽)")
+        pages += [spec["url"].replace("{page}", str(n)) for n in range(a, b + 1)]
+    if not pages:
+        raise InputError("수집할 주소가 없습니다. 주소나 저장한 .html 파일을 적거나 규칙 파일에 sources/pages를 적으세요")
+    return pages
+
+
+def extract(html, page, rules, table_opt):
+    soup = BeautifulSoup(html, "html.parser")
+    if "item" in rules:
+        names = list(rules["fields"])
+        items = soup.select(rules["item"])
+        rows = [["" if (v := pick(it, s, str(page))) is None else v for s in rules["fields"].values()] for it in items]
+        return names, rows, list(range(1, len(rows) + 1)), soup, None
+    table, err = choose_table(soup, table_opt if table_opt is not None else rules.get("table"))
+    if table is None:
+        return [], [], [], soup, err
+    grid, hr, th_only = table_grid(table)
+    names = header_names(grid, hr)
+    keep = [(i + 1, grid[i]) for i in range(hr, len(grid)) if not th_only[i]]
+    dropped = len(grid) - hr - len(keep)
+    note = f"머리글 칸(<th>)만 있는 행 {dropped}개는 데이터가 아니라서 넣지 않음" if dropped else None
+    return names, [r for _, r in keep], [i for i, _ in keep], soup, note
+
+
+def next_page(soup, page, rules):
+    sel = rules.get("next")
+    if not sel:
+        return None
+    v = pick(soup, sel if "@" in sel else sel + "@href", str(page))
+    if not v:
+        return None
+    if is_url(page) or is_url(v):
+        return urljoin(page, v)
+    return str((Path(page).parent / v).resolve())
+
+
+def log_err(msg):
+    print(msg, file=sys.stderr)
+
+
+def collect(sources, rules, table_opt=None, fetcher=None, log=log_err):
+    fetcher = fetcher or Fetcher(rules.get("delay_sec", MIN_DELAY))
+    queue = page_list(sources, rules) if (sources or rules.get("sources") or rules.get("pages")) else []
+    if not queue:
+        raise InputError("수집할 주소가 없습니다. 주소나 저장한 .html 파일을 적거나 규칙 파일에 sources/pages를 적으세요")
+    limit = min(int(rules.get("max_pages", MAX_PAGES)), MAX_PAGES)
+    pages, names, seen_pages = [], None, set()
+    while queue and len(pages) < limit:
+        page = queue.pop(0)
+        if page in seen_pages:
+            continue
+        seen_pages.add(page)
+        html, why = read_source(page, fetcher)
+        rec = {"page": page, "status": OK, "note": "", "rows": [], "lines": []}
+        pages.append(rec)
+        if html is None:
+            rec.update(status=CHECK, note=why)
+            log(f"건너뜀 {page}: {why}")
+            continue
+        cols, rows, lines, soup, note = extract(html, page, rules, table_opt)
+        if not cols:
+            rec.update(status=CHECK, note=note)
+            log(f"건너뜀 {page}: {note}")
+        elif names is not None and cols != names:
+            rec.update(status=CHECK, note="첫 페이지와 열 이름이 달라서 넣지 않음: " + ", ".join(cols))
+            log(f"건너뜀 {page}: 열 이름이 첫 페이지와 다름")
+        else:
+            names = names or cols
+            rec.update(rows=rows, lines=lines, note=note or "")
+            log(f"읽음 {page}: {len(rows)}행")
+        nxt = next_page(soup, page, rules)
+        if nxt and nxt not in seen_pages:
+            queue.append(nxt)
+    if queue:
+        pages.append({"page": queue[0], "status": CHECK, "note": f"쪽 수 한도({limit})에 닿아 멈춤", "rows": [], "lines": []})
+    return names or [], pages
+
+
+def build(names, pages, rules):
+    numbers = numeric_columns(names, [r for p in pages for r in p["rows"]], rules.get("numbers")) if names else []
+    num_idx = [names.index(c) for c in numbers]
+    dedupe_cols = rules.get("dedupe_on")
+    if dedupe_cols is not None:
+        missing = [c for c in dedupe_cols if c not in names]
+        if missing:
+            raise InputError(f"dedupe_on에 적은 열이 표에 없습니다: {', '.join(missing)}")
+    key_idx = [names.index(c) for c in dedupe_cols] if dedupe_cols else list(range(len(names)))
+
+    data, failures, seen = [], [], {}
+    dup_sum: dict[str, float] = {c: 0 for c in numbers}
+    raw_sum: dict[str, float] = {c: 0 for c in numbers}
+    for p in pages:
+        p["dups"] = p["fails"] = p["kept"] = 0
+        for row, line in zip(p["rows"], p["lines"]):
+            values, why = list(row), []
+            for c, i in zip(numbers, num_idx):
+                if row[i] in EMPTY:
+                    values[i] = None
+                    continue
+                n = to_number(row[i])
+                if n is None:
+                    why.append(f"{c}: 숫자가 아님({row[i]!r})")
+                    failures.append((p["page"], line, c, row[i]))
+                else:
+                    values[i] = n
+                    raw_sum[c] += n
+            if why:
+                p["fails"] += 1
+            key = tuple(str(values[i]) for i in key_idx)
+            if dedupe_cols != [] and key in seen:
+                p["dups"] += 1
+                for c, i in zip(numbers, num_idx):
+                    if isinstance(values[i], (int, float)):
+                        dup_sum[c] += values[i]
+                continue
+            seen[key] = (p["page"], line)
+            p["kept"] += 1
+            data.append((values, p["page"], line, "; ".join(why)))
+
+    wb = Workbook()
+    ws = wb.worksheets[0]
+    ws.title = "데이터"
+    ws.append(names + ["원본 페이지", "원본 행", "확인 필요"])
+    for values, page, line, why in data:
+        ws.append(values + [page, line, why or None])
+        if why:
+            for c in ws[ws.max_row]:
+                c.fill = RED
+    ws.freeze_panes = "A2"
+    if ws.max_row > 1:
+        ws.auto_filter.ref = ws.dimensions
+
+    ck = wb.create_sheet("검산")
+    ck.append(["페이지", "결과", "읽은 행", "중복으로 뺀 행", "데이터 시트 행", "숫자로 못 읽은 행", "메모"])
+    for p in pages:
+        ck.append([p["page"], p["status"], len(p["rows"]), p.get("dups", 0), p.get("kept", 0), p.get("fails", 0),
+                   p["note"] or None])
+    read = sum(len(p["rows"]) for p in pages)
+    dups = sum(p.get("dups", 0) for p in pages)
+    fails = sum(p.get("fails", 0) for p in pages)
+    ck.append(["합계", None, read, dups, len(data), fails, None])
+    ck.append([])
+    ck.append(["숫자 열", "읽은 값 합계", "중복으로 뺀 값 합계", "데이터 시트 합계", "읽은 값 - 중복 = 데이터", "엑셀 SUM 수식"])
+    data_sum_ok = True
+    for c, i in zip(numbers, num_idx):
+        total = sum(v[0][i] for v in data if isinstance(v[0][i], (int, float)))
+        ok = abs(raw_sum[c] - dup_sum[c] - total) < 1e-6
+        data_sum_ok &= ok
+        col = get_column_letter(i + 1)
+        ck.append([c, _round(raw_sum[c]), _round(dup_sum[c]), _round(total), OK if ok else CHECK,
+                   f"=SUM(데이터!{col}2:{col}{max(2, len(data) + 1)})"])
+    if not numbers:
+        ck.append(["(숫자 열 없음)"])
+    ck.append([])
+    refused = sum(1 for p in pages if p["status"] != OK)
+    checks = [
+        ("페이지 수", len(pages), None),
+        ("수집하지 않은 페이지(robots.txt 금지·오류 등)", refused, OK if refused == 0 else CHECK),
+        ("읽은 행 = 중복 + 데이터 시트 행", f"{read} = {dups} + {len(data)}", OK if read == dups + len(data) else CHECK),
+        ("숫자로 못 읽은 행", fails, OK if fails == 0 else CHECK),
+        ("숫자 열 합계 대조", len(numbers), OK if data_sum_ok else CHECK),
+    ]
+    ck.append(["확인 항목", "값", "결과"])
+    for row in checks:
+        ck.append(list(row))
+    if failures:
+        ck.append([])
+        ck.append(["숫자로 못 읽은 값", "원본 행", "열", "값"])
+        for f in failures:
+            ck.append(list(f))
+    ck.append([])
+    ck.append(["수집 방식", f"User-Agent: {UA}; robots.txt 확인; 같은 사이트 요청 간격 {MIN_DELAY:g}초 이상; 로그인·쿠키 없음"])
+    for sh in wb.worksheets:
+        for cell in sh[1]:
+            cell.font = BOLD
+        for ci, col in enumerate(sh.columns, start=1):
+            w = max(len(str(c.value or "")) for c in col)
+            sh.column_dimensions[get_column_letter(ci)].width = min(max(8, w * 1.2), 60)
+    status = OK if all(r[2] in (None, OK) for r in checks) else CHECK
+    summary = {"pages": len(pages), "refused": refused, "rows_read": read, "duplicates": dups, "rows": len(data),
+               "parse_failures": fails, "numeric_columns": numbers, "check": status}
+    return wb, summary
+
+
+def _round(x):
+    return round(x, 6) if isinstance(x, float) else x
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="webxl", description="공개 웹 페이지의 표·목록 → 검산 시트가 붙은 엑셀")
+    ap.add_argument("out", help="만들 엑셀 파일(.xlsx)")
+    ap.add_argument("sources", nargs="*", help="http(s) 주소 또는 브라우저에서 저장한 .html 파일")
+    ap.add_argument("--rules", help="쪽 번호·다음 쪽 링크·목록 선택자 등을 적은 rules.json")
+    ap.add_argument("--table", help="몇 번째 표인지(1부터) 또는 CSS 선택자. 생략하면 칸이 가장 많은 표")
+    ap.add_argument("--delay", type=float, help=f"같은 사이트 요청 간격(초, 최소 {MIN_DELAY:g})")
+    ap.add_argument("--version", action="version", version=f"webxl {__version__}")
+    a = ap.parse_args(argv)
+    try:
+        if not a.out.lower().endswith(".xlsx"):
+            raise InputError(f"결과 파일 이름은 .xlsx로 끝나야 합니다: {a.out}")
+        rules = load_rules(a.rules) if a.rules else {}
+        if a.delay is not None:
+            rules["delay_sec"] = a.delay
+        names, pages = collect(a.sources, rules, a.table)
+        if not any(p["rows"] for p in pages):
+            reasons = "; ".join(f"{p['page']}: {p['note']}" for p in pages if p["note"])
+            raise InputError("가져온 행이 없어 엑셀을 만들지 않았습니다. " + reasons)
+        wb, summary = build(names, pages, rules)
+        wb.save(a.out)
+    except InputError as e:
+        print(f"오류: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps(summary, ensure_ascii=False))
+    return 0 if summary["check"] == OK else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
