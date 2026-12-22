@@ -57,6 +57,14 @@ def test_table_by_caption_uses_first_direct_match():
     assert err is None and table["id"] == "first"
 
 
+def test_caption_preserves_inline_text_boundaries():
+    soup = webxl.BeautifulSoup(
+        "<table id='first'><caption>Population<br>(<em>millions</em>)<sup class='reference'>[1]</sup></caption></table>"
+        "<table id='second'><caption>Population (millions)</caption></table>", "html.parser")
+    table, err = webxl.choose_table(soup, "caption:Population (millions)")
+    assert err is None and table["id"] == "first"
+
+
 def test_english_workbook_labels(tmp_path):
     out = tmp_path / "out.xlsx"
     assert webxl.main([str(out), str(DATA / "stats-table.html"), "--labels", "en"]) == 1

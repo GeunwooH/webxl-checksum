@@ -156,12 +156,12 @@ def read_source(src, fetcher):
     return decode(p.read_bytes()), None
 
 
-def clean_text(el):
+def clean_text(el, separator=" "):
     for junk in el.select("sup.reference, style, script, .sortkey, [style*='display:none']"):
         junk.decompose()
     for br in el.find_all("br"):
         br.replace_with(" ")
-    return re.sub(r"\s+", " ", el.get_text(" ")).strip()
+    return re.sub(r"\s+", " ", el.get_text(separator)).strip()
 
 
 def table_grid(table):
@@ -247,7 +247,7 @@ def choose_table(soup, which):
             return None, "caption: 뒤에 찾을 표 제목을 입력하세요"
         for table in tables:
             caption = table.find("caption", recursive=False)
-            if caption is not None and text in clean_text(caption):
+            if caption is not None and text in clean_text(caption, separator=""):
                 return table, None
         return None, f"표 제목에 {text!r}이 포함된 표가 없음"
     t = soup.select_one(str(which))
