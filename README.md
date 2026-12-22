@@ -62,6 +62,7 @@ python3 -m venv .venv
 webxl 결과.xlsx https://example.go.kr/stats/table.html              # 칸이 가장 많은 표
 webxl 결과.xlsx https://example.go.kr/stats/table.html --table 2    # 두 번째 표
 webxl 결과.xlsx 저장한페이지.html --table "table.wikitable"          # CSS 선택자로 고르기
+webxl 결과.xlsx 저장한페이지.html --table "caption:인구와 면적"       # 제목(<caption>)에 해당 문구가 포함된 첫 표
 webxl 결과.xlsx --rules rules.json                                   # 여러 쪽, 목록 페이지
 python webxl.py 결과.xlsx tests/data/stats-table.html --labels en    # 저장소에서 영어 라벨로 실행
 ```
@@ -132,6 +133,7 @@ MIT (`tests/regression/pages/`는 위 CC BY-SA 4.0)
 pip install "git+https://github.com/GeunwooH/webxl-checksum@v0.1.1"
 webxl out.xlsx https://en.wikipedia.org/wiki/List_of_countries_by_population_(United_Nations)
 webxl out.xlsx saved-page.html --table 2        # pick a table by number or CSS selector
+webxl out.xlsx saved-page.html --table "caption:Population"  # first table whose <caption> contains Population
 webxl out.xlsx --rules rules.json               # pages={page}, a "next" link, list items + fields
 ```
 
