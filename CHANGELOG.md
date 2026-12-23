@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.3 (2026-12-23)
+
+- 위 칸을 rowspan으로 합친 숫자가 아래 행에도 채워지면(첫 열 제외), 그 행에 `확인 필요`로 "이중 합산 확인"을 적고 검산 시트에 `이중 합산일 수 있는 행`을 셉니다. 값은 바꾸지 않습니다. 위키백과 `미국 대통령 선거` 표에서 216행 중 44행이 표시됩니다(#12, #13).
+- JSON 요약에 `possible_double_count`가 생깁니다.
+- 회귀 검사의 공개 페이지 7개는 v0.1.2와 셀이 모두 같습니다.
+- A number repeated from a rowspan cell (outside the first column) is flagged as a possible double count; values unchanged. Default output on the 7 regression workbooks is unchanged from v0.1.2.
+
 ## v0.1.2 (2026-12-23)
 
 어려운 입력에서 숫자가 조용히 틀리거나 검산이 거짓으로 OK가 되던 경우를 고쳤습니다(#10).

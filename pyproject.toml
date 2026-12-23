@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "webxl-checksum"
-version = "0.1.2"
+version = "0.1.3"
 description = "Public web table or list pages to one Excel workbook with a checksum sheet (검산 시트), robots.txt-respecting"
 readme = "README.md"
 license = "MIT"

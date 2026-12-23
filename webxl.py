@@ -30,7 +30,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 HOMEPAGE = "https://github.com/GeunwooH/webxl-checksum"
 UA = f"webxl-checksum/{__version__} (+{HOMEPAGE})"
 UA_TOKEN = "webxl-checksum"
