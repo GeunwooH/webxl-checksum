@@ -283,7 +283,9 @@ def to_number(v, paren_negative=False):
     return -n if neg else n
 
 
-TOTAL_LABELS = {"계", "합계", "총계", "전체합계", "Total", "TOTAL", "total", "Sum"}
+TOTAL_LABELS = {"계", "합계", "총계", "전체합계", "전국", "Total", "TOTAL", "total", "Sum"}
+SUBTOTAL_LABELS = {"소계", "Subtotal"}
+SUM_LABELS = TOTAL_LABELS | SUBTOTAL_LABELS
 EMPTY = {"", "-", "–", "—", "…", "x", "X", "n/a", "N/A", "N/a", "— N/a", "– N/a", "- N/a"}
 
 
@@ -417,7 +419,9 @@ def build(names, pages, rules, labels="ko"):
         # Translate workbook cells only; keep the original status in the JSON summary.
         return label(CHECK, "Check") if status == CHECK else status
 
-    numbers = numeric_columns(names, [r for p in pages for r in p["rows"]], rules.get("numbers")) if names else []
+    # total rows do not vote on which columns are numeric: an unreadable total must not hide its column's check
+    body = [r for p in pages for r in p["rows"] if r[0].replace(" ", "") not in SUM_LABELS - {"전국"}]
+    numbers = numeric_columns(names, body, rules.get("numbers")) if names else []
     num_idx = [names.index(c) for c in numbers]
     dedupe_cols = rules.get("dedupe_on")
     if dedupe_cols is not None:
@@ -432,9 +436,14 @@ def build(names, pages, rules, labels="ko"):
     raw_sum: dict[str, float] = {c: 0 for c in numbers}
     for p in pages:
         p["dups"] = p["fails"] = p["kept"] = p["totals"] = 0
+        group = dict.fromkeys(num_idx, 0)  # rows since the last 소계, which that 소계 is compared with
         for row, line in zip(p["rows"], p["lines"]):
-            if names and row[0].replace(" ", "") in TOTAL_LABELS:
-                totals.append((p["page"], line, [to_number(row[i], paren) for i in num_idx]))
+            first = row[0].replace(" ", "")
+            # 전국 is the total row when the first column is the only label column; in a 지역 x 연령 table it is one group
+            if names and first in SUM_LABELS and (first != "전국" or len(num_idx) == len(names) - 1):
+                sub = first in SUBTOTAL_LABELS
+                totals.append((p["page"], line, [row[i] for i in num_idx], dict(group) if sub else None))
+                group = dict.fromkeys(num_idx, 0)
                 p["totals"] += 1
                 continue
             values, why = list(row), []
@@ -454,6 +463,7 @@ def build(names, pages, rules, labels="ko"):
                 else:
                     values[i] = n
                     raw_sum[c] += n
+                    group[i] += n
             if why:
                 p["fails"] += 1
             key = tuple(str(values[i]) for i in key_idx)
@@ -513,12 +523,20 @@ def build(names, pages, rules, labels="ko"):
         ck.append(label(["페이지의 합계 행", "원본 행", "열", "페이지에 적힌 합계", "그 페이지 행을 더한 값", "차이", "결과"],
                         ["Page with total", "Source row", "Column", "Stated total", "Sum of page rows",
                          "Difference", "Result"]))
-        for page, line, stated in totals:
-            for c, i, s in zip(numbers, num_idx, stated):
-                if s is None:
+        for page, line, cells, group in totals:
+            for c, i, cell in zip(numbers, num_idx, cells):
+                if cell in EMPTY:
                     continue
-                mine = sum(v[0][i] for v in data if v[1] == page and isinstance(v[0][i], (int, float)))
-                mine += sum(d[1] for d in dup_rows if d[0] == page and d[2] == c)
+                s = to_number(cell, paren)
+                if s is None:  # a total that cannot be read is not a total that matches
+                    totals_ok = False
+                    ck.append([page, line, c, cell, None, None, result(CHECK)])
+                    continue
+                if group is not None:
+                    mine = group[i]
+                else:
+                    mine = sum(v[0][i] for v in data if v[1] == page and isinstance(v[0][i], (int, float)))
+                    mine += sum(d[1] for d in dup_rows if d[0] == page and d[2] == c)
                 diff = _round(s - mine)
                 ok = abs(s - mine) <= 1e-6 * max(1, abs(s))
                 totals_ok &= ok

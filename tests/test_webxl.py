@@ -218,6 +218,42 @@ def test_parenthesised_number_is_negative_only_when_asked():
     assert webxl.to_number("(5,000)", paren_negative=True) == -5000
 
 
+def run_page(tmp_path, body, capsys):
+    page = tmp_path / "t.html"
+    page.write_text(f"<table><tr><th>지역</th><th>값</th></tr>{body}</table>", encoding="utf-8")
+    out = tmp_path / "o.xlsx"
+    code = webxl.main([str(out), str(page)])
+    return code, json.loads(capsys.readouterr().out), sheet_rows(out, "데이터"), sheet_rows(out, "검산")
+
+
+def row(label, value):
+    return f"<tr><td>{label}</td><td>{value}</td></tr>"
+
+
+def test_page_total_that_cannot_be_read_is_not_a_match(tmp_path, capsys):
+    code, summary, data, check = run_page(tmp_path, row("가", 10) + row("나", 20) + row("계", "6만"), capsys)
+    assert [r[1] for r in data[1:]] == [10, 20]
+    assert code == 1 and summary["check"] == "확인 필요"
+    assert find(check, "페이지에 적힌 합계(계·합계 행) = 행을 더한 값")[2] == "확인 필요"
+
+
+def test_subtotal_rows_are_not_data_and_are_checked_against_their_own_group(tmp_path, capsys):
+    body = (row("서울", 10) + row("경기", 20) + row("소계", 30) + row("부산", 5) + row("소계", 5) + row("합계", 35))
+    code, summary, data, check = run_page(tmp_path, body, capsys)
+    assert code == 0 and (summary["rows"], summary["total_rows"]) == (3, 3)
+    assert [r[0] for r in data[1:]] == ["서울", "경기", "부산"]
+    assert find(check, "값")[1:5] == [35, 0, 35, "OK"]
+    bad = row("서울", 10) + row("경기", 20) + row("소계", 31) + row("합계", 31)
+    assert run_page(tmp_path, bad, capsys)[0] == 1
+
+
+def test_nationwide_row_on_top_is_a_total_not_data(tmp_path, capsys):
+    code, summary, data, check = run_page(tmp_path, row("전국", 41) + row("서울", 10) + row("경기", 31), capsys)
+    assert code == 0 and (summary["rows"], summary["total_rows"]) == (2, 1)
+    assert find(check, "값")[1] == 41
+    assert run_page(tmp_path, row("전국", 40) + row("서울", 10) + row("경기", 31), capsys)[0] == 1
+
+
 def test_pages_rule_expands_page_numbers():
     pages = webxl.page_list([], {"pages": {"url": "https://a.example/list?page={page}", "from": 1, "to": 3}})
     assert pages == [f"https://a.example/list?page={n}" for n in (1, 2, 3)]
