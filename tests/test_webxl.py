@@ -351,3 +351,12 @@ def test_hidden_rows_are_not_data(tmp_path, capsys):
                                            "<tr><td>다</td><td>30</td></tr></table>", capsys)
     assert code == 0 and summary["rows"] == 3
     assert [r[:2] for r in data[1:]] == [["가", 10], ["나", 20], ["다", 30]]
+
+
+def test_number_spread_over_columns_by_colspan_is_flagged(tmp_path, capsys):
+    code, summary, data, check = run_table(tmp_path, "<table><tr><th>구분</th><th>가</th><th>나</th></tr>"
+                                           "<tr><td>가</td><td>10</td><td>20</td></tr><tr><td>나</td><td colspan='2'>30</td></tr>"
+                                           "<tr><td>다</td><td>5</td><td>6</td></tr></table>", capsys)
+    assert code == 1 and summary["check"] == "확인 필요"
+    assert [bool(r[-1]) for r in data[1:]] == [False, True, False]
+    assert "colspan" in data[2][-1]
