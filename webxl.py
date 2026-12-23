@@ -159,6 +159,7 @@ def read_source(src, fetcher):
 class Cell(str):
     """Cell text that remembers how it was read."""
     multi = False  # several numbers in one cell (<br>, nested table, <sup> mark): never one number
+    spread = False  # a copy of a cell that spans columns (colspan): the value stands in this column only by repetition
 
 
 def clean_text(el):
@@ -214,7 +215,10 @@ def table_grid(table):
             text.multi = len(strings) > 1 and all(to_number(s, True) is not None for s in strings)
             span = _int(c.get("colspan"), 1)
             down = _int(c.get("rowspan"), 1)
-            for _ in range(span):
+            for k in range(span):
+                if k:
+                    text = Cell(text)
+                    text.multi, text.spread = text.multi, True
                 row.append(text)
                 if down > 1:
                     pending[ci] = (text, down - 1)
@@ -524,6 +528,10 @@ def build(names, pages, rules, labels="ko"):
                     values[i] = n
                     raw_sum[c] += n
                     group[i] += n
+                    if getattr(row[i], "spread", False):
+                        why.append(label("{}: 칸을 합친(colspan) 값이 이 열에도 채워짐({!r}), 이중 합산 확인",
+                                         "{}: value of a cell spanning columns (colspan) repeated here ({!r}), check for double counting"
+                                         ).format(c, row[i]))
             for i in text_idx:
                 if row[i] not in EMPTY and (getattr(row[i], "multi", False) or to_number(row[i], True) is not None):
                     why.append(label("{}: 숫자 열로 보지 않은 열의 숫자라 어떤 합계에도 들어가지 않음({!r})",
