@@ -262,6 +262,30 @@ def run_table(tmp_path, html, capsys):
     return code, json.loads(capsys.readouterr().out), sheet_rows(out, "데이터"), sheet_rows(out, "검산")
 
 
+def test_total_label_in_the_second_label_column_is_flagged_not_silently_summed(tmp_path, capsys):
+    rows = "".join(f"<tr><td>{a}</td><td>{b}</td><td>{v}</td></tr>" for a, b, v in
+                   [("서울", "계", 30), ("서울", "남", 14), ("서울", "여", 16), ("부산", "계", 11), ("부산", "남", 5), ("부산", "여", 6)])
+    code, summary, data, check = run_table(
+        tmp_path, f"<table><tr><th>시도</th><th>성별</th><th>인구</th></tr>{rows}</table>", capsys)
+    assert code == 1 and summary["possible_double_count"] == 2
+    assert [r[-1] is not None for r in data[1:]] == [True, False, False, True, False, False]
+    assert "이중 합산" in str(data[1][-1])
+    assert find(check, "이중 합산일 수 있는 행(둘째 라벨 열의 계, rowspan 숫자)")[1:3] == [2, "확인 필요"]
+
+
+def test_nationwide_row_with_a_second_label_column_is_a_total_unless_it_names_a_group(tmp_path, capsys):
+    head = "<table><tr><th>지역</th><th>비고</th><th>값</th></tr>"
+    body = "<tr><td>전국</td><td>17개 시도</td><td>41</td></tr><tr><td>서울</td><td>특별시</td><td>10</td></tr>" \
+           "<tr><td>경기</td><td>도</td><td>31</td></tr></table>"
+    code, summary, data, check = run_table(tmp_path, head + body, capsys)
+    assert code == 0 and (summary["rows"], summary["total_rows"]) == (2, 1)
+    groups = "<table><tr><th>지역</th><th>연령</th><th>값</th></tr>" + "".join(
+        f"<tr><td>{a}</td><td>{b}</td><td>{v}</td></tr>" for a, b, v in
+        [("전국", "0-14세", 7), ("전국", "15세 이상", 34), ("서울", "0-14세", 2), ("서울", "15세 이상", 8)]) + "</table>"
+    code, summary, data, check = run_table(tmp_path, groups, capsys)
+    assert (summary["rows"], summary["total_rows"]) == (4, 0)
+
+
 def test_rowspan_number_on_a_public_page_is_flagged_on_each_repeated_row(tmp_path, capsys):
     # ko.wikipedia 미국 대통령 선거 (CC BY-SA 4.0): one popular-vote cell spans all running mates of a candidate
     page = Path(__file__).parent / "regression" / "pages" / "kowiki-us-presidential-elections.html"

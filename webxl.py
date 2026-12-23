@@ -437,14 +437,19 @@ def build(names, pages, rules, labels="ko"):
     data, failures, seen, totals, dup_rows = [], [], {}, [], []
     dup_sum: dict[str, float] = {c: 0 for c in numbers}
     raw_sum: dict[str, float] = {c: 0 for c in numbers}
-    flagged = 0  # rows kept as data that may double count: a number repeated from a rowspan cell above
+    other_labels = [i for i in range(1, len(names)) if i not in num_idx]
+    flagged = 0  # rows kept as data that may double count: a 계 in another label column or a rowspan number
     for p in pages:
         p["dups"] = p["fails"] = p["kept"] = p["totals"] = 0
         group: dict[int, float] = dict.fromkeys(num_idx, 0)  # rows since the last 소계, which that 소계 is compared with
+        # values of the other label columns on rows that are not 전국: a 전국 row naming one of them (0-14세) is a group
+        groups = {i: {r[i] for r in p["rows"] if r[0].replace(" ", "") != "전국"} for i in other_labels}
         for row, line, copied in zip(p["rows"], p["lines"], p.get("copied") or [set()] * len(p["rows"])):
             first = row[0].replace(" ", "")
-            # 전국 is the total row when the first column is the only label column; in a 지역 x 연령 table it is one group
-            if names and first in SUM_LABELS and (first != "전국" or len(num_idx) == len(names) - 1):
+            # 전국 is the total row unless another label column names a group on it (전국 | 0-14세 in a 지역 x 연령 table)
+            whole = all(row[i] in EMPTY or row[i].replace(" ", "") in SUM_LABELS or row[i] not in groups[i]
+                        for i in other_labels)
+            if names and first in SUM_LABELS and (first != "전국" or whole):
                 sub = first in SUBTOTAL_LABELS
                 totals.append((p["page"], line, [row[i] for i in num_idx], dict(group) if sub else None))
                 group = dict.fromkeys(num_idx, 0)
@@ -470,7 +475,10 @@ def build(names, pages, rules, labels="ko"):
                     group[i] += n
             if why:
                 p["fails"] += 1
-            flags = [label("{}: 위 칸을 합친 값(rowspan)을 이 행에도 채움(이중 합산 확인)",
+            flags = [label("{}: '{}'는 다른 행의 합계일 수 있음(이중 합산 확인)",
+                           "{}: '{}' may be the total of other rows (check for double counting)").format(names[i], row[i])
+                     for i in other_labels if row[i].replace(" ", "") in SUM_LABELS]
+            flags += [label("{}: 위 칸을 합친 값(rowspan)을 이 행에도 채움(이중 합산 확인)",
                             "{}: value of a merged cell above (rowspan) repeated on this row (check for double counting)"
                             ).format(c) for c, i in zip(numbers, num_idx) if i and i in copied and to_number(row[i], True) is not None]
             if flags:
@@ -561,8 +569,8 @@ def build(names, pages, rules, labels="ko"):
          f"{read} = {dups} + {ntot} + {len(data)}",
          OK if read == dups + ntot + len(data) else CHECK),
         (failed_rows, fails, OK if fails == 0 else CHECK),
-        *([(label("이중 합산일 수 있는 행(rowspan으로 위 칸 숫자를 채운 행)",
-                  "Rows that may double count (number repeated from a rowspan cell above)"), flagged, CHECK)]
+        *([(label("이중 합산일 수 있는 행(둘째 라벨 열의 계, rowspan 숫자)",
+                  "Rows that may double count (total label in another column, rowspan numbers)"), flagged, CHECK)]
           if flagged else []),
         (label("숫자 열 합계 대조", "Numeric column sums"), len(numbers), OK if data_sum_ok else CHECK),
     ]
