@@ -166,17 +166,18 @@ def clean_text(el):
 
 def table_grid(table):
     rows = [tr for tr in table.find_all("tr") if tr.find_parent("table") is table]
-    grid, pending, th_only = [], {}, []
+    grid, pending, th_only, copied = [], {}, [], []
     header_rows = 0
     for ri, tr in enumerate(rows):
         cells = tr.find_all(["td", "th"], recursive=False)
-        row, ci = [], 0
+        row, ci, spanned = [], 0, set()
         is_header = bool(cells) and all(c.name == "th" for c in cells) and (tr.find_parent("thead") is not None
                                                                              or ri == header_rows)
         for c in cells + [None]:
             while ci in pending:
                 text, left = pending[ci]
                 row.append(text)
+                spanned.add(ci)
                 if left > 1:
                     pending[ci] = (text, left - 1)
                 else:
@@ -198,8 +199,10 @@ def table_grid(table):
             header_rows += 1
         grid.append(row)
         th_only.append(bool(cells) and all(c.name == "th" for c in cells))
+        copied.append(spanned)
     width = max((len(r) for r in grid), default=0)
-    return [r + [""] * (width - len(r)) for r in grid], header_rows, th_only
+    # copied[i]: columns of row i filled from a rowspan cell above (the value is the one above, repeated)
+    return [r + [""] * (width - len(r)) for r in grid], header_rows, th_only, copied
 
 
 def _int(v, default):
@@ -345,16 +348,16 @@ def extract(html, page, rules, table_opt):
         names = list(rules["fields"])
         items = soup.select(rules["item"])
         rows = [["" if (v := pick(it, s, str(page))) is None else v for s in rules["fields"].values()] for it in items]
-        return names, rows, list(range(1, len(rows) + 1)), soup, None
+        return names, rows, list(range(1, len(rows) + 1)), soup, None, [set() for _ in rows]
     table, err = choose_table(soup, table_opt if table_opt is not None else rules.get("table"))
     if table is None:
-        return [], [], [], soup, err
-    grid, hr, th_only = table_grid(table)
+        return [], [], [], soup, err, []
+    grid, hr, th_only, copied = table_grid(table)
     names = header_names(grid, hr)
     keep = [(i + 1, grid[i]) for i in range(hr, len(grid)) if not th_only[i]]
     dropped = len(grid) - hr - len(keep)
     note = f"머리글 칸(<th>)만 있는 행 {dropped}개는 데이터가 아니라서 넣지 않음" if dropped else None
-    return names, [r for _, r in keep], [i for i, _ in keep], soup, note
+    return names, [r for _, r in keep], [i for i, _ in keep], soup, note, [copied[i - 1] for i, _ in keep]
 
 
 def next_page(soup, page, rules):
@@ -386,13 +389,13 @@ def collect(sources, rules, table_opt=None, fetcher=None, log=log_err):
             continue
         seen_pages.add(page)
         html, why = read_source(page, fetcher)
-        rec = {"page": page, "status": OK, "note": "", "rows": [], "lines": []}
+        rec = {"page": page, "status": OK, "note": "", "rows": [], "lines": [], "copied": []}
         pages.append(rec)
         if html is None:
             rec.update(status=CHECK, note=why)
             log(f"건너뜀 {page}: {why}")
             continue
-        cols, rows, lines, soup, note = extract(html, page, rules, table_opt)
+        cols, rows, lines, soup, note, copied = extract(html, page, rules, table_opt)
         if not cols:
             rec.update(status=CHECK, note=note)
             log(f"건너뜀 {page}: {note}")
@@ -401,7 +404,7 @@ def collect(sources, rules, table_opt=None, fetcher=None, log=log_err):
             log(f"건너뜀 {page}: 열 이름이 첫 페이지와 다름")
         else:
             names = names or cols
-            rec.update(rows=rows, lines=lines, note=note or "")
+            rec.update(rows=rows, lines=lines, copied=copied, note=note or "")
             log(f"읽음 {page}: {len(rows)}행")
         nxt = next_page(soup, page, rules)
         if nxt and nxt not in seen_pages:
@@ -434,10 +437,11 @@ def build(names, pages, rules, labels="ko"):
     data, failures, seen, totals, dup_rows = [], [], {}, [], []
     dup_sum: dict[str, float] = {c: 0 for c in numbers}
     raw_sum: dict[str, float] = {c: 0 for c in numbers}
+    flagged = 0  # rows kept as data that may double count: a number repeated from a rowspan cell above
     for p in pages:
         p["dups"] = p["fails"] = p["kept"] = p["totals"] = 0
-        group = dict.fromkeys(num_idx, 0)  # rows since the last 소계, which that 소계 is compared with
-        for row, line in zip(p["rows"], p["lines"]):
+        group: dict[int, float] = dict.fromkeys(num_idx, 0)  # rows since the last 소계, which that 소계 is compared with
+        for row, line, copied in zip(p["rows"], p["lines"], p.get("copied") or [set()] * len(p["rows"])):
             first = row[0].replace(" ", "")
             # 전국 is the total row when the first column is the only label column; in a 지역 x 연령 table it is one group
             if names and first in SUM_LABELS and (first != "전국" or len(num_idx) == len(names) - 1):
@@ -466,6 +470,12 @@ def build(names, pages, rules, labels="ko"):
                     group[i] += n
             if why:
                 p["fails"] += 1
+            flags = [label("{}: 위 칸을 합친 값(rowspan)을 이 행에도 채움(이중 합산 확인)",
+                            "{}: value of a merged cell above (rowspan) repeated on this row (check for double counting)"
+                            ).format(c) for c, i in zip(numbers, num_idx) if i and i in copied and to_number(row[i], True) is not None]
+            if flags:
+                flagged += 1
+                why += flags
             key = tuple(str(values[i]) for i in key_idx)
             if dedupe_cols != [] and key in seen:
                 p["dups"] += 1
@@ -551,6 +561,9 @@ def build(names, pages, rules, labels="ko"):
          f"{read} = {dups} + {ntot} + {len(data)}",
          OK if read == dups + ntot + len(data) else CHECK),
         (failed_rows, fails, OK if fails == 0 else CHECK),
+        *([(label("이중 합산일 수 있는 행(rowspan으로 위 칸 숫자를 채운 행)",
+                  "Rows that may double count (number repeated from a rowspan cell above)"), flagged, CHECK)]
+          if flagged else []),
         (label("숫자 열 합계 대조", "Numeric column sums"), len(numbers), OK if data_sum_ok else CHECK),
     ]
     if totals:
@@ -577,7 +590,7 @@ def build(names, pages, rules, labels="ko"):
             sh.column_dimensions[get_column_letter(ci)].width = min(max(8, w * 1.2), 60)
     status = OK if all(r[2] in (None, OK) for r in checks) else CHECK
     summary = {"pages": len(pages), "refused": refused, "rows_read": read, "duplicates": dups, "rows": len(data),
-               "parse_failures": fails, "total_rows": ntot, "numeric_columns": numbers, "check": status}
+               "parse_failures": fails, "total_rows": ntot, "possible_double_count": flagged, "numeric_columns": numbers, "check": status}
     return wb, summary
 
 
