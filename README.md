@@ -6,6 +6,22 @@
 
 같은 사람이 만든 도구: [pdf2xlsx-checksum](https://github.com/GeunwooH/pdf2xlsx-checksum) (PDF 표 → 엑셀 + 검산 시트), [xlmerge-checksum](https://github.com/GeunwooH/xlmerge-checksum) (여러 엑셀·CSV 합치기 + 검산 시트)
 
+## 1분 안에 해 보기
+
+저장소에 든 예제 표 페이지(`tests/data/stats-table.html`)를 엑셀로 옮깁니다. 네트워크 수집 없이 저장한 HTML 파일을 읽습니다. 빈 폴더에서 아래 네 줄을 그대로 붙여 넣으세요(macOS·Linux, Python 3.10 이상, git 필요). 맥(M4, Python 3.15, pip 캐시 없음)에서 가상환경 만들기부터 결과 파일까지 5.4초 걸렸습니다(2026-12-23 측정). Windows는 아래 [설치](#설치)의 zip을 쓰세요.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -q "git+https://github.com/GeunwooH/webxl-checksum@v0.1.1"
+curl -sLO https://raw.githubusercontent.com/GeunwooH/webxl-checksum/v0.1.1/tests/data/stats-table.html
+.venv/bin/webxl out.xlsx stats-table.html
+# 읽음 stats-table.html: 6행 ... "check": "확인 필요"
+```
+
+결과의 `확인 필요`는 예제에 일부러 넣은 값(`약 67만`) 때문입니다. 도구가 그 칸을 지우지 않고 이유를 적어 둔 모습입니다. 확인할 칸이 있으면 종료 코드가 1이므로, 스크립트에서 `set -e`로 돌리면 마지막 줄에서 멈춘 것처럼 보이지만 `out.xlsx`는 만들어져 있습니다.
+
+![빈 폴더에서 위 명령을 실행한 결과 엑셀의 앞부분](docs/quickstart.png)
+
 ## 누구를 위한 도구인가요
 
 - 통계·공공기관·위키 페이지의 표를 엑셀로 복사해 붙이다가 칸이 밀리거나 숫자가 글자로 들어가서 다시 손보는 사람
@@ -123,6 +139,8 @@ MIT (`tests/regression/pages/`는 위 CC BY-SA 4.0)
 ---
 
 ## English
+
+**Try it in a minute** (saved HTML table → xlsx): run the four lines under [1분 안에 해 보기](#1분-안에-해-보기) in an empty folder; measured 5.4 s on a Mac from an empty folder with no pip cache.
 
 **webxl-checksum** collects an HTML table (or a paginated list) from public web pages into one Excel workbook and adds a **`검산` (checksum) sheet**: rows read per page, duplicates removed, rows kept, values that did not parse as numbers, and per-column sums (read − duplicates = data sheet) with an Excel `SUM` formula next to them.
 
