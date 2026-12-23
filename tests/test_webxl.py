@@ -201,10 +201,15 @@ def test_user_agent_names_the_tool():
     assert webxl.UA.startswith("webxl-checksum/") and webxl.HOMEPAGE in webxl.UA
 
 
-@pytest.mark.parametrize("text, value", [("1,234", 1234), ("(5,000)", None), ("△1,200", -1200), ("▲3", 3),
+@pytest.mark.parametrize("text, value", [("1,234", 1234), ("(5,000)", None), ("△1,200", -1200), ("▲3", None), 
                                          ("12.5%", 12.5), ("25 863 502", 25863502), ("1\u00a0234", 1234),
                                          ("2020 12", None), ("7,500원", 7500), ("−0.5", -0.5), ("약 67만", None),
-                                         ("2024년", None), ("", None), ("A-1", None)])
+                                         ("2024년", None), ("", None), ("A-1", None),
+                                         ("１，２３４", 1234), ("１２３.５", 123.5),  # full-width digits
+                                         ("1,2341)", None), ("12341)", None), ("1,234 1)", None),  # footnote glued on
+                                         ("1,234 567", None),  # <br> between two numbers
+                                         ("1,5", None), ("12,34", None),  # commas that are not thousands groups
+                                         ("5만", None), ("3억", None)])  # a scale of 10^4 / 10^8: not 5 or 3
 def test_to_number(text, value):
     assert webxl.to_number(text) == value
 

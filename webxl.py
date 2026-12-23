@@ -261,18 +261,22 @@ def pick(node, sel, page_url):
     return clean_text(el)
 
 
-NUM = re.compile(r"^[(△▲▽▼+\-−–]?\s*[₩$€£¥]?\s*\d[\d,]*(\.\d+)?\s*\)?\s*(%|원|명|개|건|가구|세|km²|㎢|억|만)?$")
+FULLWIDTH = str.maketrans("０１２３４５６７８９，．", "0123456789,.")
+_N = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"  # commas only as exact thousands groups: '1,5' or '12,34' are not 15 / 1234
+# ▲ (a decrease in budgets, an increase in statistics) and 만/억 (a x10^4 / x10^8 scale) are left unparsed so they get checked
+NUM = re.compile(rf"^(?:\(\s*[₩$€£¥]?\s*{_N}\s*\)|[△▽▼+\-−–]?\s*[₩$€£¥]?\s*{_N})\s*(%|원|명|개|건|가구|세|km²|㎢)?$")
 
 
 def to_number(v, paren_negative=False):
     if v is None:
         return None
-    s = re.sub(r"(?<=\d)[ \u00a0\u2009\u202f](?=\d{3}(?!\d))", "", str(v).strip())
+    s = str(v).translate(FULLWIDTH).strip()
+    s = re.sub(r"(?<=\d)[ \u00a0\u2009\u202f](?=\d{3}(?!\d))", "", s)
     if not s or not NUM.match(s):
         return None
     if s[0] == "(" and not paren_negative:  # '(17)' may be a negative amount or a count shown apart: ask
         return None
-    neg = s[0] in "(△▽▼−–-"  # △/▽/▼ mark decreases in Korean statistics, ▲ an increase
+    neg = s[0] in "(△▽▼−–-"  # △/▽/▼ mark decreases in Korean statistics
     digits = re.sub(r"[^0-9.]", "", s)
     n = float(digits)
     n = int(n) if n.is_integer() and "." not in digits else n
