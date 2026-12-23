@@ -36,6 +36,35 @@ def test_table_page_headers_numbers_duplicates_and_failures(tmp_path, capsys):
     assert find(check, "읽은 행 = 중복 + 합계 행 + 데이터 시트 행")[1:3] == ["6 = 1 + 0 + 5", "OK"]
 
 
+def test_table_by_caption(tmp_path):
+    out = tmp_path / "out.xlsx"
+    page = DATA / "stats-table.html"
+    assert webxl.main([str(out), str(page), "--table", "caption:인구와 면적"]) == 1
+    assert sheet_rows(out, "데이터")[1][:3] == ["서울", 9386034, 9331828]
+
+    soup = webxl.BeautifulSoup(page.read_text(encoding="utf-8"), "html.parser")
+    table, err = webxl.choose_table(soup, "caption:서울")  # in a cell, not the caption
+    assert table is None and "서울" in err and "표 제목" in err
+    table, err = webxl.choose_table(soup, "caption:   ")
+    assert table is None and "표 제목" in err
+
+
+def test_table_by_caption_uses_first_direct_match():
+    soup = webxl.BeautifulSoup(
+        "<table><tr><td><table id='first'><caption>2024\n <b>Population</b></caption></table></td></tr></table>"
+        "<table><caption>2024 Population</caption></table>", "html.parser")
+    table, err = webxl.choose_table(soup, "caption:2024 Population")
+    assert err is None and table["id"] == "first"
+
+
+def test_caption_preserves_inline_text_boundaries():
+    soup = webxl.BeautifulSoup(
+        "<table id='first'><caption>Population<br>(<em>millions</em>)<sup class='reference'>[1]</sup></caption></table>"
+        "<table id='second'><caption>Population (millions)</caption></table>", "html.parser")
+    table, err = webxl.choose_table(soup, "caption:Population (millions)")
+    assert err is None and table["id"] == "first"
+
+
 def test_english_workbook_labels(tmp_path):
     out = tmp_path / "out.xlsx"
     assert webxl.main([str(out), str(DATA / "stats-table.html"), "--labels", "en"]) == 1

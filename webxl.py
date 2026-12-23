@@ -2,7 +2,7 @@
 """webxl-checksum: 공개 웹 페이지의 HTML 표나 목록을 모아 검산 시트가 붙은 엑셀 한 파일로 만든다.
 
 usage:
-  webxl OUT.xlsx URL_OR_HTML [URL_OR_HTML ...] [--table N|CSS] [--rules rules.json] [--labels ko|en]
+  webxl OUT.xlsx URL_OR_HTML [URL_OR_HTML ...] [--table N|CSS|caption:TEXT] [--rules rules.json] [--labels ko|en]
   webxl OUT.xlsx --rules rules.json            (페이지 목록·다음 쪽 규칙을 규칙 파일에 적은 경우)
 
 Fetching rules (never relaxed by any option):
@@ -156,12 +156,12 @@ def read_source(src, fetcher):
     return decode(p.read_bytes()), None
 
 
-def clean_text(el):
+def clean_text(el, separator=" "):
     for junk in el.select("sup.reference, style, script, .sortkey, [style*='display:none']"):
         junk.decompose()
     for br in el.find_all("br"):
         br.replace_with(" ")
-    return re.sub(r"\s+", " ", el.get_text(" ")).strip()
+    return re.sub(r"\s+", " ", el.get_text(separator)).strip()
 
 
 def table_grid(table):
@@ -241,6 +241,15 @@ def choose_table(soup, which):
         if not 1 <= n <= len(tables):
             return None, f"{n}번째 표가 없음(이 페이지의 표는 {len(tables)}개)"
         return tables[n - 1], None
+    if isinstance(which, str) and which.startswith("caption:"):
+        text = which[len("caption:"):].strip()
+        if not text:
+            return None, "caption: 뒤에 찾을 표 제목을 입력하세요"
+        for table in tables:
+            caption = table.find("caption", recursive=False)
+            if caption is not None and text in clean_text(caption, separator=""):
+                return table, None
+        return None, f"표 제목에 {text!r}이 포함된 표가 없음"
     t = soup.select_one(str(which))
     if t is None or t.name != "table":
         t = t.find("table") if t is not None else None
@@ -568,7 +577,7 @@ def main(argv=None):
     ap.add_argument("out", help="만들 엑셀 파일(.xlsx)")
     ap.add_argument("sources", nargs="*", help="http(s) 주소 또는 브라우저에서 저장한 .html 파일")
     ap.add_argument("--rules", help="쪽 번호·다음 쪽 링크·목록 선택자 등을 적은 rules.json")
-    ap.add_argument("--table", help="몇 번째 표인지(1부터) 또는 CSS 선택자. 생략하면 칸이 가장 많은 표")
+    ap.add_argument("--table", help="표 번호(1부터), CSS 선택자 또는 caption:표 제목 일부. 생략하면 칸이 가장 많은 표")
     ap.add_argument("--delay", type=float, help=f"같은 사이트 요청 간격(초, 최소 {MIN_DELAY:g})")
     ap.add_argument("--labels", choices=("ko", "en"), default="ko", help="시트 이름과 라벨 언어 (기본: ko)")
     ap.add_argument("--version", action="version", version=f"webxl {__version__}")
