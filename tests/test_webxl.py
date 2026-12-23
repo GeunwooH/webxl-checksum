@@ -368,3 +368,15 @@ def test_header_row_with_an_empty_corner_cell_is_the_header(tmp_path, capsys):
                                            "<tr><td>부산</td><td>50</td><td>55</td></tr></table>", capsys)
     assert code == 0 and summary["rows"] == 2
     assert data[0][:3] == ["열1", "2023", "2024"] and [r[:3] for r in data[1:]] == [["서울", 100, 110], ["부산", 50, 55]]
+
+
+@pytest.mark.parametrize("label", ["총합", "Grand Total", "합 계(명)", "Sum"])
+def test_unlisted_total_label_is_flagged_not_summed_silently(tmp_path, capsys, label):
+    code, summary, data, check = run_table(tmp_path, f"<table><tr><th>구분</th><th>가</th><th>나</th></tr>"
+                                           f"<tr><td>서울</td><td>100</td><td>10</td></tr><tr><td>부산</td><td>200</td><td>20</td></tr>"
+                                           f"<tr><td>{label}</td><td>300</td><td>30</td></tr></table>", capsys)
+    if label == "Sum":  # a listed label stays a real total row, compared with the rows above
+        assert code == 0 and summary["total_rows"] == 1
+    else:
+        assert code == 1 and summary["total_rows"] == 0
+        assert "합계 행일 수 있는데" in data[3][-1]

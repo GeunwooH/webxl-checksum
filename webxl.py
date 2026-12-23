@@ -339,6 +339,8 @@ def to_number(v, paren_negative=False):
 TOTAL_LABELS = {"계", "합계", "총계", "전체합계", "전국", "Total", "TOTAL", "total", "Sum"}
 SUBTOTAL_LABELS = {"소계", "Subtotal"}
 SUM_LABELS = TOTAL_LABELS | SUBTOTAL_LABELS
+# a label that reads like a total but is not in the list (총합, Grand Total, 합 계(명)): the row stays data, but is flagged
+TOTAL_LIKE = re.compile(r"^(?:총|전체|grand|overall)?(?:합계|총계|합|계|total|sum|subtotal|소계)(?:\(.*\)|\[.*\])?$", re.I)
 EMPTY = {"", "-", "–", "—", "…", "x", "X", "n/a", "N/A", "N/a", "— N/a", "– N/a", "- N/a"}
 
 
@@ -493,6 +495,7 @@ def build(names, pages, rules, labels="ko"):
     text_idx = [i for i in range(1, len(names)) if i not in num_idx] if rules.get("numbers") is None else []
 
     paren = bool(rules.get("paren_negative"))
+    maybe_total = 0  # rows kept as data whose first-column label reads like a total
     data, failures, seen, totals, dup_rows = [], [], {}, [], []
     dup_sum: dict[str, float] = {c: 0 for c in numbers}
     raw_sum: dict[str, float] = {c: 0 for c in numbers}
@@ -510,6 +513,11 @@ def build(names, pages, rules, labels="ko"):
                 p["totals"] += 1
                 continue
             values, why = list(row), []
+            if TOTAL_LIKE.match(first):
+                maybe_total += 1
+                why.append(label("'{}'는 합계 행일 수 있는데 알려진 합계 표기가 아니라 데이터로 넣음(이중 합산 확인)",
+                                 "'{}' may be a total row, but is not a known total label, so it is kept as data (check for double counting)"
+                                 ).format(row[0]))
             for c, i in zip(numbers, num_idx):
                 if row[i] in EMPTY:
                     values[i] = None
@@ -640,6 +648,9 @@ def build(names, pages, rules, labels="ko"):
     if totals:
         checks.append((label("페이지에 적힌 합계(계·합계 행) = 행을 더한 값", "Stated page total = sum of page rows"),
                        ntot, OK if totals_ok else CHECK))
+    if maybe_total:
+        checks.append((label("합계 표기일 수 있는 라벨이 데이터로 들어간 행", "Rows kept as data whose label may be a total"),
+                       maybe_total, CHECK))
     ck.append(label(["확인 항목", "값", "결과"], ["Check", "Value", "Result"]))
     for name, value, status in checks:
         ck.append([name, value, result(status)])
