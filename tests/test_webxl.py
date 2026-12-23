@@ -343,3 +343,11 @@ def test_data_outside_the_table_that_was_read_is_not_dropped_silently(tmp_path, 
     code, summary, data, check = run_table(tmp_path, html, capsys)
     assert code == 1 and summary["check"] == "확인 필요"
     assert "읽지 않은 부분" in str(check[1][-1])
+def test_hidden_rows_are_not_data(tmp_path, capsys):
+    code, summary, data, check = run_table(tmp_path, "<table><tr><th>구분</th><th>가</th></tr>"
+                                           "<tr><td>가</td><td>10</td></tr><tr style='display:none'><td>숨김1</td><td>999</td></tr>"
+                                           "<tr><td>나</td><td>20</td></tr><tr hidden><td>숨김2</td><td>888</td></tr>"
+                                           "<tbody style='display: none'><tr><td>숨김3</td><td>777</td></tr></tbody>"
+                                           "<tr><td>다</td><td>30</td></tr></table>", capsys)
+    assert code == 0 and summary["rows"] == 3
+    assert [r[:2] for r in data[1:]] == [["가", 10], ["나", 20], ["다", 30]]
