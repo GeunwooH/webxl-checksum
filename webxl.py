@@ -128,14 +128,14 @@ class Fetcher:
         return decode(body, charset), None
 
 
+LATIN = {"iso-8859-1", "latin-1", "latin1", "windows-1252", "cp1252", "us-ascii", "ascii"}
+
+
 def decode(body, charset=None):
-    if charset:
-        try:
-            return body.decode(charset)
-        except (LookupError, UnicodeDecodeError):
-            pass
     m = re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", body[:4096], re.I)
-    for enc in ([m.group(1).decode("ascii")] if m else []) + ["utf-8", "cp949"]:
+    labels = [e for e in (charset, m and m.group(1).decode("ascii")) if e]
+    latin = [e for e in labels if e.lower() in LATIN]  # often a server default: decodes any bytes, so only a last resort
+    for enc in [e for e in labels if e not in latin] + ["utf-8", "cp949"] + latin:
         try:
             return body.decode(enc)
         except (LookupError, UnicodeDecodeError):
@@ -261,25 +261,31 @@ def pick(node, sel, page_url):
     return clean_text(el)
 
 
-NUM = re.compile(r"^[(△▲▽▼+\-−–]?\s*[₩$€£¥]?\s*\d[\d,]*(\.\d+)?\s*\)?\s*(%|원|명|개|건|가구|세|km²|㎢|억|만)?$")
+FULLWIDTH = str.maketrans("０１２３４５６７８９，．", "0123456789,.")
+_N = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"  # commas only as exact thousands groups: '1,5' or '12,34' are not 15 / 1234
+# ▲ (a decrease in budgets, an increase in statistics) and 만/억 (a x10^4 / x10^8 scale) are left unparsed so they get checked
+NUM = re.compile(rf"^(?:\(\s*[₩$€£¥]?\s*{_N}\s*\)|[△▽▼+\-−–]?\s*[₩$€£¥]?\s*{_N})\s*(%|원|명|개|건|가구|세|km²|㎢)?$")
 
 
 def to_number(v, paren_negative=False):
     if v is None:
         return None
-    s = re.sub(r"(?<=\d)[ \u00a0\u2009\u202f](?=\d{3}(?!\d))", "", str(v).strip())
+    s = str(v).translate(FULLWIDTH).strip()
+    s = re.sub(r"(?<=\d)[ \u00a0\u2009\u202f](?=\d{3}(?!\d))", "", s)
     if not s or not NUM.match(s):
         return None
     if s[0] == "(" and not paren_negative:  # '(17)' may be a negative amount or a count shown apart: ask
         return None
-    neg = s[0] in "(△▽▼−–-"  # △/▽/▼ mark decreases in Korean statistics, ▲ an increase
+    neg = s[0] in "(△▽▼−–-"  # △/▽/▼ mark decreases in Korean statistics
     digits = re.sub(r"[^0-9.]", "", s)
     n = float(digits)
     n = int(n) if n.is_integer() and "." not in digits else n
     return -n if neg else n
 
 
-TOTAL_LABELS = {"계", "합계", "총계", "전체합계", "Total", "TOTAL", "total", "Sum"}
+TOTAL_LABELS = {"계", "합계", "총계", "전체합계", "전국", "Total", "TOTAL", "total", "Sum"}
+SUBTOTAL_LABELS = {"소계", "Subtotal"}
+SUM_LABELS = TOTAL_LABELS | SUBTOTAL_LABELS
 EMPTY = {"", "-", "–", "—", "…", "x", "X", "n/a", "N/A", "N/a", "— N/a", "– N/a", "- N/a"}
 
 
@@ -413,7 +419,9 @@ def build(names, pages, rules, labels="ko"):
         # Translate workbook cells only; keep the original status in the JSON summary.
         return label(CHECK, "Check") if status == CHECK else status
 
-    numbers = numeric_columns(names, [r for p in pages for r in p["rows"]], rules.get("numbers")) if names else []
+    # total rows do not vote on which columns are numeric: an unreadable total must not hide its column's check
+    body = [r for p in pages for r in p["rows"] if r[0].replace(" ", "") not in SUM_LABELS - {"전국"}]
+    numbers = numeric_columns(names, body, rules.get("numbers")) if names else []
     num_idx = [names.index(c) for c in numbers]
     dedupe_cols = rules.get("dedupe_on")
     if dedupe_cols is not None:
@@ -428,9 +436,14 @@ def build(names, pages, rules, labels="ko"):
     raw_sum: dict[str, float] = {c: 0 for c in numbers}
     for p in pages:
         p["dups"] = p["fails"] = p["kept"] = p["totals"] = 0
+        group = dict.fromkeys(num_idx, 0)  # rows since the last 소계, which that 소계 is compared with
         for row, line in zip(p["rows"], p["lines"]):
-            if names and row[0].replace(" ", "") in TOTAL_LABELS:
-                totals.append((p["page"], line, [to_number(row[i], paren) for i in num_idx]))
+            first = row[0].replace(" ", "")
+            # 전국 is the total row when the first column is the only label column; in a 지역 x 연령 table it is one group
+            if names and first in SUM_LABELS and (first != "전국" or len(num_idx) == len(names) - 1):
+                sub = first in SUBTOTAL_LABELS
+                totals.append((p["page"], line, [row[i] for i in num_idx], dict(group) if sub else None))
+                group = dict.fromkeys(num_idx, 0)
                 p["totals"] += 1
                 continue
             values, why = list(row), []
@@ -450,6 +463,7 @@ def build(names, pages, rules, labels="ko"):
                 else:
                     values[i] = n
                     raw_sum[c] += n
+                    group[i] += n
             if why:
                 p["fails"] += 1
             key = tuple(str(values[i]) for i in key_idx)
@@ -509,12 +523,20 @@ def build(names, pages, rules, labels="ko"):
         ck.append(label(["페이지의 합계 행", "원본 행", "열", "페이지에 적힌 합계", "그 페이지 행을 더한 값", "차이", "결과"],
                         ["Page with total", "Source row", "Column", "Stated total", "Sum of page rows",
                          "Difference", "Result"]))
-        for page, line, stated in totals:
-            for c, i, s in zip(numbers, num_idx, stated):
-                if s is None:
+        for page, line, cells, group in totals:
+            for c, i, cell in zip(numbers, num_idx, cells):
+                if cell in EMPTY:
                     continue
-                mine = sum(v[0][i] for v in data if v[1] == page and isinstance(v[0][i], (int, float)))
-                mine += sum(d[1] for d in dup_rows if d[0] == page and d[2] == c)
+                s = to_number(cell, paren)
+                if s is None:  # a total that cannot be read is not a total that matches
+                    totals_ok = False
+                    ck.append([page, line, c, cell, None, None, result(CHECK)])
+                    continue
+                if group is not None:
+                    mine = group[i]
+                else:
+                    mine = sum(v[0][i] for v in data if v[1] == page and isinstance(v[0][i], (int, float)))
+                    mine += sum(d[1] for d in dup_rows if d[0] == page and d[2] == c)
                 diff = _round(s - mine)
                 ok = abs(s - mine) <= 1e-6 * max(1, abs(s))
                 totals_ok &= ok
