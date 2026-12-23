@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.2 (2026-12-23)
+
+어려운 입력에서 숫자가 조용히 틀리거나 검산이 거짓으로 OK가 되던 경우를 고쳤습니다(#10).
+- 전각 숫자(`１２３.５`, `12３`)를 숫자로 읽습니다. 전에는 멈추거나 12가 됐습니다.
+- `1,5`, `12,34`(자리 구분이 틀린 쉼표), 숫자에 붙은 각주(`1,2341)`), 줄바꿈으로 갈라진 숫자(`1,234<br>567`), `5만`·`3억`, `▲`(표마다 증가/감소 뜻이 다름)는 숫자로 바꾸지 않고 `확인 필요`로 표시합니다.
+- 라벨 열이 하나인 표의 `전국` 행을 합계 행으로 봅니다. `소계` 행은 데이터에서 빼고 바로 앞 묶음의 합과 대조합니다.
+- 합계 칸을 숫자로 읽지 못하면(`6만`) 건너뛰지 않고 `확인 필요`로 표시합니다.
+- 서버가 `charset=ISO-8859-1`로 보낸 EUC-KR 페이지의 한글이 깨지지 않습니다.
+- 회귀 검사의 공개 페이지 7개는 v0.1.1과 셀이 모두 같습니다.
+- Full-width digits, misplaced commas, glued footnotes, split numbers, 만/억 units and ▲ are no longer silently misread; 전국/소계 rows and unreadable total cells are handled; EUC-KR pages labelled ISO-8859-1 decode correctly. Default output on the 7 regression workbooks is unchanged from v0.1.1.
+
 ## v0.1.1 (2026-12-22)
 
 - `--labels en`: 시트 이름(`Data`, `Checksum`), 도구가 붙이는 열 이름, 검산 항목을 영어로 씁니다. 기본값은 지금처럼 한국어(`--labels ko`)이고, 원본 표의 열 이름과 값, 페이지 메모, JSON 요약은 바뀌지 않습니다. 엑셀 SUM 수식은 실제 데이터 시트 이름을 가리킵니다. ([#5](https://github.com/GeunwooH/webxl-checksum/pull/5), [@Eljees](https://github.com/Eljees))

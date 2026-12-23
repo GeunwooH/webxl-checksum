@@ -12,8 +12,8 @@
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -q "git+https://github.com/GeunwooH/webxl-checksum@v0.1.1"
-curl -sLO https://raw.githubusercontent.com/GeunwooH/webxl-checksum/v0.1.1/tests/data/stats-table.html
+.venv/bin/pip install -q "git+https://github.com/GeunwooH/webxl-checksum@v0.1.2"
+curl -sLO https://raw.githubusercontent.com/GeunwooH/webxl-checksum/v0.1.2/tests/data/stats-table.html
 .venv/bin/webxl out.xlsx stats-table.html
 # 읽음 stats-table.html: 6행 ... "check": "확인 필요"
 ```
@@ -58,7 +58,7 @@ curl -sLO https://raw.githubusercontent.com/GeunwooH/webxl-checksum/v0.1.1/tests
 파이썬으로 쓰려면 3.10 이상이 필요합니다. 아직 PyPI에는 올리지 않았고 GitHub 태그에서 바로 설치합니다.
 
 ```bash
-pip install "git+https://github.com/GeunwooH/webxl-checksum@v0.1.1"
+pip install "git+https://github.com/GeunwooH/webxl-checksum@v0.1.2"
 webxl 결과.xlsx "https://ko.wikipedia.org/wiki/대한민국의_행정_구역"
 ```
 
@@ -147,7 +147,7 @@ MIT (`tests/regression/pages/`는 위 CC BY-SA 4.0)
 **Polite by design, not configurable:** it reads `robots.txt` for every host and refuses any URL disallowed for `webxl-checksum` (the page is listed on the checksum sheet with the reason, never fetched); a robots.txt that errors (5xx) or cannot be reached means the host is skipped. At least 1 second between requests to a host (or the robots.txt `Crawl-delay`), at most 200 pages per run, a User-Agent naming the tool and this repository, no cookies, no login, no retry on 401/403/429. It never bypasses captchas or paywalls. You are still responsible for each site's terms and licence.
 
 ```bash
-pip install "git+https://github.com/GeunwooH/webxl-checksum@v0.1.1"
+pip install "git+https://github.com/GeunwooH/webxl-checksum@v0.1.2"
 webxl out.xlsx https://en.wikipedia.org/wiki/List_of_countries_by_population_(United_Nations)
 webxl out.xlsx saved-page.html --table 2        # pick a table by number or CSS selector
 webxl out.xlsx --rules rules.json               # pages={page}, a "next" link, list items + fields
