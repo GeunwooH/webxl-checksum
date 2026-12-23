@@ -128,14 +128,14 @@ class Fetcher:
         return decode(body, charset), None
 
 
+LATIN = {"iso-8859-1", "latin-1", "latin1", "windows-1252", "cp1252", "us-ascii", "ascii"}
+
+
 def decode(body, charset=None):
-    if charset:
-        try:
-            return body.decode(charset)
-        except (LookupError, UnicodeDecodeError):
-            pass
     m = re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", body[:4096], re.I)
-    for enc in ([m.group(1).decode("ascii")] if m else []) + ["utf-8", "cp949"]:
+    labels = [e for e in (charset, m and m.group(1).decode("ascii")) if e]
+    latin = [e for e in labels if e.lower() in LATIN]  # often a server default: decodes any bytes, so only a last resort
+    for enc in [e for e in labels if e not in latin] + ["utf-8", "cp949"] + latin:
         try:
             return body.decode(enc)
         except (LookupError, UnicodeDecodeError):

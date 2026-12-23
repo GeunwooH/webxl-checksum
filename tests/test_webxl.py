@@ -254,6 +254,13 @@ def test_nationwide_row_on_top_is_a_total_not_data(tmp_path, capsys):
     assert run_page(tmp_path, row("전국", 40) + row("서울", 10) + row("경기", 31), capsys)[0] == 1
 
 
+@pytest.mark.parametrize("label", ["iso-8859-1", "utf-8"])
+def test_euc_kr_page_is_not_decoded_as_latin_when_the_label_says_so(label):
+    html = "<html><head><meta charset='euc-kr'></head><table><tr><td>서울</td></tr></table></html>"
+    assert "서울" in webxl.decode(html.encode("euc-kr"), label)
+    assert "서울" in webxl.decode(html.replace("euc-kr", "iso-8859-1").encode("euc-kr"))
+
+
 def test_pages_rule_expands_page_numbers():
     pages = webxl.page_list([], {"pages": {"url": "https://a.example/list?page={page}", "from": 1, "to": 3}})
     assert pages == [f"https://a.example/list?page={n}" for n in (1, 2, 3)]
