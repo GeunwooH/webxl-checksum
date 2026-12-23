@@ -196,8 +196,10 @@ def table_grid(table):
     for ri, tr in enumerate(rows):
         cells = tr.find_all(["td", "th"], recursive=False)
         row, ci, spanned = [], 0, set()
-        is_header = bool(cells) and all(c.name == "th" for c in cells) and (tr.find_parent("thead") is not None
-                                                                             or ri == header_rows)
+        # a header row may have an empty <td> in its corner: <td></td><th>2023</th><th>2024</th>
+        corner = len(cells) > 1 and cells[0].name == "td" and not clean_text(cells[0])
+        is_header = bool(cells) and all(c.name == "th" for c in cells[corner:]) and (tr.find_parent("thead") is not None
+                                                                                      or ri == header_rows)
         for c in cells + [None]:
             while ci in pending:
                 text, left = pending[ci]
