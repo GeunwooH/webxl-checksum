@@ -293,3 +293,27 @@ def test_bad_rules_file_is_an_input_error(tmp_path, capsys):
     bad.write_text('{"sources": ["a.html"], "login": "me"}', encoding="utf-8")
     assert webxl.main([str(tmp_path / "o.xlsx"), "--rules", str(bad)]) == 2
     assert "모르는 키" in capsys.readouterr().err
+
+
+def test_cells_with_several_numbers_or_numbers_outside_numeric_columns_are_flagged(tmp_path, capsys):
+    cases = {  # <br>, nested table, footnote <sup>, a lone number in a mostly empty column, a single row, U+FF0D minus
+        "br": "<tr><td>가</td><td>100<br>200</td><td>1</td></tr><tr><td>나</td><td>300<br>400</td><td>2</td></tr>",
+        "nested": "<tr><td>가</td><td>5</td><td><table><tr><td>123</td><td>456</td></tr></table></td></tr>"
+                  "<tr><td>나</td><td>6</td><td><table><tr><td>78</td><td>9</td></tr></table></td></tr>",
+        "sup": "<tr><td>가</td><td>1,234<sup>1</sup></td><td>5</td></tr><tr><td>나</td><td>2,345<sup>2)</sup></td><td>6</td></tr>",
+        "sparse": "<tr><td>가</td><td>100</td><td>-</td></tr><tr><td>나</td><td>200</td><td>-</td></tr>"
+                  "<tr><td>다</td><td>300</td><td>1,234</td></tr>",
+        "single-row": "<tr><td>서울</td><td>1,234</td><td>5,678</td></tr>",
+    }
+    for name, rows in cases.items():
+        page = tmp_path / f"{name}.html"
+        page.write_text(f"<table><tr><th>구분</th><th>가</th><th>나</th></tr>{rows}</table>", encoding="utf-8")
+        out = tmp_path / f"{name}.xlsx"
+        assert webxl.main([str(out), str(page)]) == 1, name
+        capsys.readouterr()
+        assert any(r[-1] for r in sheet_rows(out, "데이터")[1:]), name
+    page = tmp_path / "minus.html"
+    page.write_text("<table><tr><th>구분</th><th>가</th></tr><tr><td>가</td><td>1,234</td></tr><tr><td>나</td><td>－50</td></tr>"
+                    "<tr><td>다</td><td>‑7</td></tr></table>", encoding="utf-8")
+    assert webxl.main([str(tmp_path / "m.xlsx"), str(page)]) == 0
+    assert [r[1] for r in sheet_rows(tmp_path / "m.xlsx", "데이터")[1:]] == [1234, -50, -7]
