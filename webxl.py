@@ -169,7 +169,20 @@ def clean_text(el):
     return re.sub(r"\s+", " ", el.get_text(" ")).strip()
 
 
+def close_omitted_tags(table):
+    """HTML lets </td>, </th> and </tr> be left out; html.parser then nests the next cell or row inside the open one."""
+    def own(el):  # not an element of a table nested in a cell
+        return el.find_parent("table") is table
+
+    for el in table.find_all(["tr", "td", "th"]):
+        if own(el):
+            inner = ["tr"] if el.name == "tr" else ["tr", "td", "th"]
+            while (d := next((d for d in el.find_all(inner) if own(d)), None)) is not None:
+                el.insert_after(d.extract())
+
+
 def table_grid(table):
+    close_omitted_tags(table)
     rows = [tr for tr in table.find_all("tr") if tr.find_parent("table") is table]
     grid, pending, th_only, copied = [], {}, [], []
     header_rows = 0
@@ -355,16 +368,20 @@ def extract(html, page, rules, table_opt):
         names = list(rules["fields"])
         items = soup.select(rules["item"])
         rows = [["" if (v := pick(it, s, str(page))) is None else v for s in rules["fields"].values()] for it in items]
-        return names, rows, list(range(1, len(rows) + 1)), soup, None, [set() for _ in rows]
+        return names, rows, list(range(1, len(rows) + 1)), soup, None, [set() for _ in rows], False
     table, err = choose_table(soup, table_opt if table_opt is not None else rules.get("table"))
     if table is None:
-        return [], [], [], soup, err, []
+        return [], [], [], soup, err, [], False
     grid, hr, th_only, copied = table_grid(table)
     names = header_names(grid, hr)
     keep = [(i + 1, grid[i]) for i in range(hr, len(grid)) if not th_only[i]]
     dropped = len(grid) - hr - len(keep)
     note = f"머리글 칸(<th>)만 있는 행 {dropped}개는 데이터가 아니라서 넣지 않음" if dropped else None
-    return names, [r for _, r in keep], [i for i, _ in keep], soup, note, [copied[i - 1] for i, _ in keep]
+    # a <th>-only row holding numbers may be data: it is not put in, so the 검산 sheet must ask
+    numeric = [i + 1 for i in range(hr, len(grid)) if th_only[i] and any(to_number(v, True) is not None for v in grid[i][1:])]
+    if numeric:
+        note += f"; 숫자가 든 행(원본 행 {', '.join(map(str, numeric))})이 데이터인지 확인 필요"
+    return names, [r for _, r in keep], [i for i, _ in keep], soup, note, [copied[i - 1] for i, _ in keep], bool(numeric)
 
 
 def next_page(soup, page, rules):
@@ -402,7 +419,7 @@ def collect(sources, rules, table_opt=None, fetcher=None, log=log_err):
             rec.update(status=CHECK, note=why)
             log(f"건너뜀 {page}: {why}")
             continue
-        cols, rows, lines, soup, note, copied = extract(html, page, rules, table_opt)
+        cols, rows, lines, soup, note, copied, unsure = extract(html, page, rules, table_opt)
         if not cols:
             rec.update(status=CHECK, note=note)
             log(f"건너뜀 {page}: {note}")
@@ -411,7 +428,7 @@ def collect(sources, rules, table_opt=None, fetcher=None, log=log_err):
             log(f"건너뜀 {page}: 열 이름이 첫 페이지와 다름")
         else:
             names = names or cols
-            rec.update(rows=rows, lines=lines, copied=copied, note=note or "")
+            rec.update(rows=rows, lines=lines, copied=copied, note=note or "", status=CHECK if unsure else OK)
             log(f"읽음 {page}: {len(rows)}행")
         nxt = next_page(soup, page, rules)
         if nxt and nxt not in seen_pages:

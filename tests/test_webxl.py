@@ -317,3 +317,18 @@ def test_cells_with_several_numbers_or_numbers_outside_numeric_columns_are_flagg
                     "<tr><td>다</td><td>‑7</td></tr></table>", encoding="utf-8")
     assert webxl.main([str(tmp_path / "m.xlsx"), str(page)]) == 0
     assert [r[1] for r in sheet_rows(tmp_path / "m.xlsx", "데이터")[1:]] == [1234, -50, -7]
+def test_omitted_end_tags_are_read_as_html_defines_them(tmp_path, capsys):
+    code, summary, data, check = run_table(tmp_path, "<table><tr><th>구분<th>가<th>나<tr><td>서울<td>100<td>10"
+                                           "<tr><td>부산<td>50<td>20<tr><td>대구<td>30<td>3</table>", capsys)
+    assert code == 0 and summary["rows"] == 3
+    assert [r[:3] for r in data] == [["구분", "가", "나"], ["서울", 100, 10], ["부산", 50, 20], ["대구", 30, 3]]
+
+
+def test_header_cell_row_with_numbers_is_not_dropped_silently(tmp_path, capsys):
+    code, summary, data, check = run_table(tmp_path, "<table><tr><th>구분</th><th>가</th><th>나</th></tr>"
+                                           "<tr><td>서울</td><td>100</td><td>10</td></tr>"
+                                           "<tr><th>부산</th><th>200</th><th>20</th></tr>"
+                                           "<tr><td>대구</td><td>300</td><td>30</td></tr></table>", capsys)
+    assert code == 1 and summary["check"] == "확인 필요"
+    assert [r[0] for r in data] == ["구분", "서울", "대구"]
+    assert "숫자가 든 행" in str(check[1][-1])
