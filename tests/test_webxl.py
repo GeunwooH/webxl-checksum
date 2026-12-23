@@ -332,3 +332,14 @@ def test_header_cell_row_with_numbers_is_not_dropped_silently(tmp_path, capsys):
     assert code == 1 and summary["check"] == "확인 필요"
     assert [r[0] for r in data] == ["구분", "서울", "대구"]
     assert "숫자가 든 행" in str(check[1][-1])
+@pytest.mark.parametrize("html", [
+    "<table><tr><th>구분</th><th>가</th></tr><tr><td>1월</td><td>10</td></tr><tr><td>2월</td><td>20</td></tr></table>"
+    "<table><tr><th>구분</th><th>가</th></tr><tr><td>7월</td><td>70</td></tr></table>",
+    "<table><tr><th>구분</th><th>가</th></tr><tr><td>서울</td><td>100</td></tr></table><tr><td>부산</td><td>50</td></tr></table>",
+    "".join(f"<div class='r'><div>{n}</div><div>{n * 10}</div></div>" for n in (1, 2, 3, 4))
+    + "<table><tr><td>● 확정</td><td>○ 잠정</td></tr></table>",
+])
+def test_data_outside_the_table_that_was_read_is_not_dropped_silently(tmp_path, capsys, html):
+    code, summary, data, check = run_table(tmp_path, html, capsys)
+    assert code == 1 and summary["check"] == "확인 필요"
+    assert "읽지 않은 부분" in str(check[1][-1])

@@ -270,6 +270,24 @@ def choose_table(soup, which):
     return (t, None) if t is not None else (None, f"선택자 {which!r}에 맞는 표가 없음")
 
 
+def unread_parts(soup, table, explicit):
+    """What the page holds beyond the table that was read: rows outside any table, the same table repeated (a split
+    data set), numbers in elements outside every table (a div grid). Each is data that would be dropped silently."""
+    out = []
+    stray = [tr for tr in soup.find_all("tr") if tr.find_parent("table") is None]
+    if stray:
+        out.append(f"표 밖에 남은 행 {len(stray)}개")
+    head = lambda t: [clean_text(c) for c in (t.find("tr") or t).find_all(["td", "th"])]
+    same = [t for t in soup.find_all("table") if t is not table and t.find_parent("table") is None and head(t) == head(table)]
+    if same and not explicit:
+        out.append(f"머리글이 같은 다른 표 {len(same)}개")
+    loose = [e for e in soup.find_all(True) if not e.find(True) and e.name not in ("td", "th", "tr", "style", "script", "title")
+             and e.find_parent("table") is None and to_number(clean_text(e), True) is not None]
+    if len(loose) >= 4:
+        out.append(f"표 밖의 숫자 {len(loose)}개")
+    return out
+
+
 def pick(node, sel, page_url):
     """'css@attr' -> attribute (href/src resolved to an absolute URL), 'css' -> text, '@attr' -> own attribute."""
     css, _, attr = sel.partition("@")
@@ -373,6 +391,7 @@ def extract(html, page, rules, table_opt):
     if table is None:
         return [], [], [], soup, err, [], False
     grid, hr, th_only, copied = table_grid(table)
+    unread = unread_parts(soup, table, table_opt is not None or rules.get("table") is not None)
     names = header_names(grid, hr)
     keep = [(i + 1, grid[i]) for i in range(hr, len(grid)) if not th_only[i]]
     dropped = len(grid) - hr - len(keep)
@@ -381,7 +400,9 @@ def extract(html, page, rules, table_opt):
     numeric = [i + 1 for i in range(hr, len(grid)) if th_only[i] and any(to_number(v, True) is not None for v in grid[i][1:])]
     if numeric:
         note += f"; 숫자가 든 행(원본 행 {', '.join(map(str, numeric))})이 데이터인지 확인 필요"
-    return names, [r for _, r in keep], [i for i, _ in keep], soup, note, [copied[i - 1] for i, _ in keep], bool(numeric)
+    if unread:
+        note = "; ".join(filter(None, [note, "읽지 않은 부분이 있어 확인 필요: " + ", ".join(unread)]))
+    return names, [r for _, r in keep], [i for i, _ in keep], soup, note, [copied[i - 1] for i, _ in keep], bool(numeric or unread)
 
 
 def next_page(soup, page, rules):
