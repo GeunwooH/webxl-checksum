@@ -254,6 +254,26 @@ def test_nationwide_row_on_top_is_a_total_not_data(tmp_path, capsys):
     assert run_page(tmp_path, row("전국", 40) + row("서울", 10) + row("경기", 31), capsys)[0] == 1
 
 
+def run_table(tmp_path, html, capsys):
+    page = tmp_path / "t.html"
+    page.write_text(html, encoding="utf-8")
+    out = tmp_path / "o.xlsx"
+    code = webxl.main([str(out), str(page)])
+    return code, json.loads(capsys.readouterr().out), sheet_rows(out, "데이터"), sheet_rows(out, "검산")
+
+
+def test_rowspan_number_on_a_public_page_is_flagged_on_each_repeated_row(tmp_path, capsys):
+    # ko.wikipedia 미국 대통령 선거 (CC BY-SA 4.0): one popular-vote cell spans all running mates of a candidate
+    page = Path(__file__).parent / "regression" / "pages" / "kowiki-us-presidential-elections.html"
+    out = tmp_path / "o.xlsx"
+    webxl.main([str(out), str(page)])
+    assert json.loads(capsys.readouterr().out)["possible_double_count"] == 44
+    data = sheet_rows(out, "데이터")
+    king = [r for r in data if r[2] == "루퍼스 킹" and r[0] == 1816]
+    assert [r[4] for r in king] == [34740] * 4
+    assert ["rowspan" in str(r[-1]) for r in king] == [False, True, True, True]
+
+
 @pytest.mark.parametrize("label", ["iso-8859-1", "utf-8"])
 def test_euc_kr_page_is_not_decoded_as_latin_when_the_label_says_so(label):
     html = "<html><head><meta charset='euc-kr'></head><table><tr><td>서울</td></tr></table></html>"
