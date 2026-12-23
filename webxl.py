@@ -181,9 +181,15 @@ def close_omitted_tags(table):
                 el.insert_after(d.extract())
 
 
+def is_hidden(el):
+    """Rows the browser does not show: a hidden attribute or display:none on the row, its section or the table."""
+    return any(a.has_attr("hidden") or re.search(r"display\s*:\s*none", a.get("style") or "", re.I)
+               for a in [el, *el.find_parents(["thead", "tbody", "tfoot", "table"])])
+
+
 def table_grid(table):
     close_omitted_tags(table)
-    rows = [tr for tr in table.find_all("tr") if tr.find_parent("table") is table]
+    rows = [tr for tr in table.find_all("tr") if tr.find_parent("table") is table and not is_hidden(tr)]
     grid, pending, th_only, copied = [], {}, [], []
     header_rows = 0
     for ri, tr in enumerate(rows):
