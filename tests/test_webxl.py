@@ -360,3 +360,11 @@ def test_number_spread_over_columns_by_colspan_is_flagged(tmp_path, capsys):
     assert code == 1 and summary["check"] == "확인 필요"
     assert [bool(r[-1]) for r in data[1:]] == [False, True, False]
     assert "colspan" in data[2][-1]
+
+
+def test_header_row_with_an_empty_corner_cell_is_the_header(tmp_path, capsys):
+    code, summary, data, check = run_table(tmp_path, "<table><tr><td></td><th>2023</th><th>2024</th></tr>"
+                                           "<tr><td>서울</td><td>100</td><td>110</td></tr>"
+                                           "<tr><td>부산</td><td>50</td><td>55</td></tr></table>", capsys)
+    assert code == 0 and summary["rows"] == 2
+    assert data[0][:3] == ["열1", "2023", "2024"] and [r[:3] for r in data[1:]] == [["서울", 100, 110], ["부산", 50, 55]]
