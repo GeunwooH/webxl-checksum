@@ -156,6 +156,11 @@ def read_source(src, fetcher):
     return decode(p.read_bytes()), None
 
 
+class Cell(str):
+    """Cell text that remembers how it was read."""
+    multi = False  # several numbers in one cell (<br>, nested table, <sup> mark): never one number
+
+
 def clean_text(el):
     for junk in el.select("sup.reference, style, script, .sortkey, [style*='display:none']"):
         junk.decompose()
@@ -185,7 +190,9 @@ def table_grid(table):
                 ci += 1
             if c is None:
                 break
-            text = clean_text(c)
+            text = Cell(clean_text(c))
+            strings = list(c.stripped_strings)
+            text.multi = len(strings) > 1 and all(to_number(s, True) is not None for s in strings)
             span = _int(c.get("colspan"), 1)
             down = _int(c.get("rowspan"), 1)
             for _ in range(span):
@@ -267,11 +274,11 @@ def pick(node, sel, page_url):
 FULLWIDTH = str.maketrans("０１２３４５６７８９，．", "0123456789,.")
 _N = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"  # commas only as exact thousands groups: '1,5' or '12,34' are not 15 / 1234
 # ▲ (a decrease in budgets, an increase in statistics) and 만/억 (a x10^4 / x10^8 scale) are left unparsed so they get checked
-NUM = re.compile(rf"^(?:\(\s*[₩$€£¥]?\s*{_N}\s*\)|[△▽▼+\-−–]?\s*[₩$€£¥]?\s*{_N})\s*(%|원|명|개|건|가구|세|km²|㎢)?$")
+NUM = re.compile(rf"^(?:\(\s*[₩$€£¥]?\s*{_N}\s*\)|[△▽▼+\-−–－‐‑‒]?\s*[₩$€£¥]?\s*{_N})\s*(%|원|명|개|건|가구|세|km²|㎢)?$")
 
 
 def to_number(v, paren_negative=False):
-    if v is None:
+    if v is None or getattr(v, "multi", False):
         return None
     s = str(v).translate(FULLWIDTH).strip()
     s = re.sub(r"(?<=\d)[ \u00a0\u2009\u202f](?=\d{3}(?!\d))", "", s)
@@ -279,7 +286,7 @@ def to_number(v, paren_negative=False):
         return None
     if s[0] == "(" and not paren_negative:  # '(17)' may be a negative amount or a count shown apart: ask
         return None
-    neg = s[0] in "(△▽▼−–-"  # △/▽/▼ mark decreases in Korean statistics
+    neg = s[0] in "(△▽▼−–-－‐‑‒"  # △/▽/▼ mark decreases in Korean statistics
     digits = re.sub(r"[^0-9.]", "", s)
     n = float(digits)
     n = int(n) if n.is_integer() and "." not in digits else n
@@ -432,6 +439,8 @@ def build(names, pages, rules, labels="ko"):
         if missing:
             raise InputError(f"dedupe_on에 적은 열이 표에 없습니다: {', '.join(missing)}")
     key_idx = [names.index(c) for c in dedupe_cols] if dedupe_cols else list(range(len(names)))
+    # a number in a column not taken as numeric is in no sum: say so, unless the rules named the numeric columns
+    text_idx = [i for i in range(1, len(names)) if i not in num_idx] if rules.get("numbers") is None else []
 
     paren = bool(rules.get("paren_negative"))
     data, failures, seen, totals, dup_rows = [], [], {}, [], []
@@ -457,7 +466,10 @@ def build(names, pages, rules, labels="ko"):
                     continue
                 n = to_number(row[i], paren)
                 if n is None:
-                    if row[i].strip().startswith("(") and to_number(row[i], True) is not None:
+                    if getattr(row[i], "multi", False):
+                        reason = label("한 칸에 숫자가 여러 개라 하나의 숫자로 읽지 않음({!r})",
+                                       "several numbers in one cell, not read as one number ({!r})")
+                    elif row[i].strip().startswith("(") and to_number(row[i], True) is not None:
                         reason = label("괄호 숫자라 음수인지 따로 센 값인지 모름({!r})",
                                        "parentheses may indicate a negative number or a separate count ({!r})")
                     else:
@@ -468,6 +480,11 @@ def build(names, pages, rules, labels="ko"):
                     values[i] = n
                     raw_sum[c] += n
                     group[i] += n
+            for i in text_idx:
+                if row[i] not in EMPTY and (getattr(row[i], "multi", False) or to_number(row[i], True) is not None):
+                    why.append(label("{}: 숫자 열로 보지 않은 열의 숫자라 어떤 합계에도 들어가지 않음({!r})",
+                                     "{}: number in a column not taken as numeric, in no sum ({!r})").format(names[i], row[i]))
+                    failures.append((p["page"], line, names[i], row[i]))
             if why:
                 p["fails"] += 1
             flags = [label("{}: 위 칸을 합친 값(rowspan)을 이 행에도 채움(이중 합산 확인)",
