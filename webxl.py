@@ -157,7 +157,7 @@ def read_source(src, fetcher):
 
 
 def clean_text(el):
-    for junk in el.select("sup.reference, style, script, .sortkey, [style*='display:none']"):
+    for junk in el.select("sup.reference, style, script, .sortkey, [style*='display:none'], [style*='display: none']"):
         junk.decompose()
     for br in el.find_all("br"):
         br.replace_with(" ")
