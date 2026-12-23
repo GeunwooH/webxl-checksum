@@ -293,3 +293,10 @@ def test_bad_rules_file_is_an_input_error(tmp_path, capsys):
     bad.write_text('{"sources": ["a.html"], "login": "me"}', encoding="utf-8")
     assert webxl.main([str(tmp_path / "o.xlsx"), "--rules", str(bad)]) == 2
     assert "모르는 키" in capsys.readouterr().err
+
+
+def test_hidden_span_with_a_space_after_the_colon_is_dropped_like_display_none(tmp_path, capsys):
+    cells = ["10", "20", "30<span style='display: none'>123</span>", "40<span style='display:none'>9</span>", "50"]
+    rows = "".join(f"<tr><td>r{i}</td><td>{c}</td></tr>" for i, c in enumerate(cells))
+    code, summary, data, check = run_table(tmp_path, f"<table><tr><th>구분</th><th>값</th></tr>{rows}</table>", capsys)
+    assert code == 0 and [r[1] for r in data[1:]] == [10, 20, 30, 40, 50]
