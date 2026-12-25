@@ -120,6 +120,13 @@ python webxl.py 결과.xlsx tests/data/stats-table.html --labels en    # 저장�
 - 숫자 열 판단은 어림입니다. 연도(`2024`)나 코드만 있는 열도 숫자 열이 될 수 있습니다. 결과가 이상하면 규칙 파일의 `numbers`로 열을 정하세요.
 - 쪽마다 열 이름이 달라지면 첫 쪽과 다른 쪽은 넣지 않고 `검산`에 적습니다.
 
+## 후원 / Sponsor
+
+GitHub Sponsors로 이 도구의 유지보수를 후원할 수 있습니다: https://github.com/sponsors/GeunwooH
+
+- 월 후원: 버그·읽지 못하는 양식 이슈에 우선 대응합니다(이슈 제목 앞에 `[sponsor]`).
+- 일회 후원: 공개해도 되는 파일 한 묶음을 변환하고 원본 합계 대조표를 붙여 이슈 댓글로 돌려드립니다. 비공개 문서는 공개 이슈에 올리지 마세요.
+
 ## 시험
 
 ```bash
@@ -162,6 +169,8 @@ Windows without Python: download `webxl-<version>-windows-x64.zip` from [Release
 **No browser demo:** fetching other sites from a browser page is blocked by CORS, so unlike pdf2xlsx and xlmerge there is no Pyodide demo. Tables drawn by JavaScript are not in the HTML; save the page from your browser and pass the `.html` file.
 
 Tests run offline: `pytest -q` uses saved pages and a fake HTTP layer; `tests/regression/check.py` compares 8 saved-page cases cell by cell with the previous release. The saved Korean Wikipedia tables in `tests/regression/pages/` are CC BY-SA 4.0 (source URL in each file), not MIT.
+
+Sponsor: you can sponsor maintenance on GitHub Sponsors (https://github.com/sponsors/GeunwooH). Monthly sponsors get priority on issues (prefix the title with `[sponsor]`); a one-time tier converts one set of shareable files with a source-total checksum sheet, returned as an issue comment. Do not post private documents in a public issue.
 
 Thanks: [@Eljees](https://github.com/Eljees) (English sheet names and labels with `--labels en`, [#5](https://github.com/GeunwooH/webxl-checksum/pull/5))
 
